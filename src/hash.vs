@@ -1,4 +1,4 @@
-//! The `HashFunction` trait and `Digest<H>`.
+// The `HashFunction` trait and `Digest<H>`.
 
 package crypto
 

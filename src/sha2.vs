@@ -1,4 +1,4 @@
-//! SHA-2 (FIPS 180-4): `Sha256`, `Sha384`, `Sha512`, `Sha512_256`.
+// SHA-2 (FIPS 180-4): `Sha256`, `Sha384`, `Sha512`, `Sha512_256`.
 
 package crypto
 

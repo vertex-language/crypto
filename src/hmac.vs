@@ -1,4 +1,4 @@
-//! HMAC (RFC 2104) over any `HashFunction`, and its output `Tag<H>`.
+// HMAC (RFC 2104) over any `HashFunction`, and its output `Tag<H>`.
 
 package crypto
 

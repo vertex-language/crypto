@@ -1,4 +1,4 @@
-//! `SymmetricKey`: a secret key that zeroes itself and never prints.
+// `SymmetricKey`: a secret key that zeroes itself and never prints.
 
 package crypto
 

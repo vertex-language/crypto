@@ -1,4 +1,4 @@
-//! HKDF (RFC 5869): extract-then-expand key derivation over HMAC.
+// HKDF (RFC 5869): extract-then-expand key derivation over HMAC.
 
 package crypto
 

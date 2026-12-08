@@ -1,4 +1,4 @@
-//! Big- and little-endian loads and stores, and rotations.
+// Big- and little-endian loads and stores, and rotations.
 
 package crypto
 

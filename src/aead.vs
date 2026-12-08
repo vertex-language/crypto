@@ -1,4 +1,4 @@
-//! The `Aead` trait: authenticated encryption with associated data.
+// The `Aead` trait: authenticated encryption with associated data.
 
 package crypto
 

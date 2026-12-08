@@ -1,5 +1,5 @@
-//! Lowercase hex, for digests and tags (a private copy until std's
-//! `encoding/hex` lands).
+// Lowercase hex, for digests and tags (a private copy until std's
+// `encoding/hex` lands).
 
 package crypto
 

@@ -1,6 +1,6 @@
-//! The Poly1305 one-time authenticator (RFC 8439 section 2.5), in 26-bit
-//! limbs so every product fits in a `uint64` and nothing branches on
-//! secret data. Package-private until `crypto/hazmat` exists.
+// The Poly1305 one-time authenticator (RFC 8439 section 2.5), in 26-bit
+// limbs so every product fits in a `uint64` and nothing branches on
+// secret data. Package-private until `crypto/hazmat` exists.
 
 package crypto
 

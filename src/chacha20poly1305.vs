@@ -1,4 +1,4 @@
-//! ChaCha20-Poly1305 (RFC 8439 section 2.8).
+// ChaCha20-Poly1305 (RFC 8439 section 2.8).
 
 package crypto
 

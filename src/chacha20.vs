@@ -1,5 +1,5 @@
-//! The ChaCha20 stream cipher (RFC 8439 section 2.4). Package-private until
-//! `crypto/hazmat` exists; the AEAD is the public way in.
+// The ChaCha20 stream cipher (RFC 8439 section 2.4). Package-private until
+// `crypto/hazmat` exists; the AEAD is the public way in.
 
 package crypto
 

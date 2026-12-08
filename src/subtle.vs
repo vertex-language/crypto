@@ -1,4 +1,4 @@
-//! Constant-time comparison and zeroing.
+// Constant-time comparison and zeroing.
 
 package crypto
 

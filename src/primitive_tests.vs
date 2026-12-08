@@ -1,4 +1,4 @@
-//! Known-answer tests for the package-private primitives (RFC 8439).
+// Known-answer tests for the package-private primitives (RFC 8439).
 
 package crypto
 

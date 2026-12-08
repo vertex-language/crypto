@@ -1,4 +1,4 @@
-//! `crypto.Error`, `crypto.ErrorKind` and `crypto.Result`.
+// `crypto.Error`, `crypto.ErrorKind` and `crypto.Result`.
 
 package crypto
 
