@@ -6,13 +6,13 @@ package crypto
 import { blackBox } from "hint"
 
 /// ChaCha20 keyed with a 256-bit key and a 96-bit nonce.
-package struct ChaCha20 {
+internal struct ChaCha20 {
     key: [uint32; 8]
     nonce: [uint32; 3]
 }
 
 implement ChaCha20 {
-    package func new(key: &[uint8; 32], nonce: &[uint8; 12]) -> ChaCha20 {
+    internal func new(key: &[uint8; 32], nonce: &[uint8; 12]) -> ChaCha20 {
         var keyWords: [uint32; 8] = [0; 8]
         var i: uint = 0
         while i < 8 {
@@ -26,7 +26,7 @@ implement ChaCha20 {
     }
 
     /// Writes keystream block number `counter` into `out`.
-    package func block(&self, counter: uint32, out: &mut [uint8; 64]) {
+    internal func block(&self, counter: uint32, out: &mut [uint8; 64]) {
         let input: [uint32; 16] = [
             0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
             self.key[0], self.key[1], self.key[2], self.key[3],
@@ -54,7 +54,7 @@ implement ChaCha20 {
     }
 
     /// XORs `data` with the keystream, starting at block `counter`.
-    package func applyKeystream(&self, counter: uint32, data: &mut [uint8]) {
+    internal func applyKeystream(&self, counter: uint32, data: &mut [uint8]) {
         assert(data.len() as uint64 <= ((1 as uint64) << 32) * 64 - (counter as uint64) * 64,
             "ChaCha20: message too long for one nonce")
         var stream: [uint8; 64] = [0; 64]

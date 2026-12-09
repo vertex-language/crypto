@@ -6,7 +6,7 @@ package crypto
 
 const MASK26: uint32 = 0x3ffffff
 
-package struct Poly1305 {
+internal struct Poly1305 {
     r: [uint32; 5]
     h: [uint32; 5]
     pad: [uint32; 4]
@@ -16,7 +16,7 @@ package struct Poly1305 {
 
 implement Poly1305 {
     /// A one-time authenticator. `key` must never be used twice.
-    package func new(key: &[uint8; 32]) -> Poly1305 {
+    internal func new(key: &[uint8; 32]) -> Poly1305 {
         Poly1305 {
             r: [
                 loadLe32(key, 0) & 0x3ffffff,
@@ -32,7 +32,7 @@ implement Poly1305 {
         }
     }
 
-    package func update(&mut self, data: &[uint8]) {
+    internal func update(&mut self, data: &[uint8]) {
         var i: uint = 0
         if self.buffered > 0 {
             while self.buffered < 16 && i < data.len() {
@@ -60,7 +60,7 @@ implement Poly1305 {
 
     /// Pads the input with zeros to a 16-byte boundary, as the AEAD's MAC
     /// layout needs.
-    package func padToBlock(&mut self) {
+    internal func padToBlock(&mut self) {
         if self.buffered > 0 {
             let zeros: [uint8; 16] = [0; 16]
             let missing = 16 - self.buffered
@@ -113,7 +113,7 @@ implement Poly1305 {
     }
 
     /// Finishes and returns the 16-byte tag.
-    package func finalize(var self) -> [uint8; 16] {
+    internal func finalize(var self) -> [uint8; 16] {
         if self.buffered > 0 {
             var last: [uint8; 16] = [0; 16]
             var i: uint = 0

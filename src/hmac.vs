@@ -148,7 +148,7 @@ implement<H: HashFunction> Debug for Tag<H> {
 }
 
 /// Copies `source` into the start of `target`.
-package func copyInto(target: &mut [uint8], source: &[uint8]) {
+internal func copyInto(target: &mut [uint8], source: &[uint8]) {
     var i: uint = 0
     while i < source.len() {
         target[i] = source[i]

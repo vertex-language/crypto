@@ -6,7 +6,7 @@ import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
 import { PhantomData } from "marker"
 
 /// The largest output of any hash here (SHA-512), in bytes.
-package const MAX_OUTPUT_LENGTH: uint = 64
+internal const MAX_OUTPUT_LENGTH: uint = 64
 
 /// A cryptographic hash function: `Sha256`, `Sha384`, `Sha512`, …
 ///
@@ -51,7 +51,7 @@ public struct Digest<H: HashFunction> {
 }
 
 implement<H: HashFunction> Digest<H> {
-    package func zeroed() -> Digest<H> {
+    internal func zeroed() -> Digest<H> {
         Digest { bytes: [0; 64], marker: PhantomData }
     }
 

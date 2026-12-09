@@ -227,7 +227,7 @@ implement Sha256 {
         hasher.finalize()
     }
 
-    package func finish(var self, out: &mut [uint8]) {
+    internal func finish(var self, out: &mut [uint8]) {
         let bitLength = self.length << 3
         var pad: [uint8; 64] = [0; 64]
         pad[0] = 0x80

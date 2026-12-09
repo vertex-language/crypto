@@ -5,7 +5,7 @@ package crypto
 
 const HEX_DIGITS: &static [uint8] = b"0123456789abcdef"
 
-package func encodeHex(bytes: &[uint8]) -> string {
+internal func encodeHex(bytes: &[uint8]) -> string {
     var out = String.withCapacity(bytes.len() * 2)
     var i: uint = 0
     while i < bytes.len() {
@@ -17,7 +17,7 @@ package func encodeHex(bytes: &[uint8]) -> string {
     out
 }
 
-package func hexValue(c: uint8) -> Option<uint8> {
+internal func hexValue(c: uint8) -> Option<uint8> {
     if c >= 48 && c <= 57 { return Some(c - 48) }        // 0-9
     if c >= 97 && c <= 102 { return Some(c - 87) }       // a-f
     if c >= 65 && c <= 70 { return Some(c - 55) }        // A-F
@@ -25,7 +25,7 @@ package func hexValue(c: uint8) -> Option<uint8> {
 }
 
 /// Decodes hex into `out`, which must be exactly half as long as `text`.
-package func decodeHexInto(text: &string, out: &mut [uint8]) -> Result<()> {
+internal func decodeHexInto(text: &string, out: &mut [uint8]) -> Result<()> {
     let bytes = text.asBytes()
     if bytes.len() != out.len() * 2 {
         return Err(Error.new(ErrorKind.InvalidLength, "crypto: hex has the wrong length"))

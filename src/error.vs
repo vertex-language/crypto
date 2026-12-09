@@ -35,11 +35,11 @@ public struct Error {
 public type Result<T> = CoreResult<T, Error>
 
 implement Error {
-    package func new(kind: ErrorKind, message: &static string) -> Error {
+    internal func new(kind: ErrorKind, message: &static string) -> Error {
         Error { kind, message }
     }
 
-    package func verificationFailed() -> Error {
+    internal func verificationFailed() -> Error {
         Error.new(ErrorKind.VerificationFailed, "crypto: verification failed")
     }
 
