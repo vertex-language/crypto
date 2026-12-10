@@ -12,6 +12,32 @@ Pure-Vertex cryptography library with zero C dependencies.
 vertex add crypto --git https://github.com/vertex-language/crypto
 ```
 
+That writes this line to your `vs.mod`:
+
+```
+require crypto git https://github.com/vertex-language/crypto
+```
+
+## Run the examples
+
+The programs in [`examples/`](examples) build against this checkout. From the repo root:
+
+```bash
+vertex run ./examples/hash -- "some text"
+vertex run ./examples/seal
+vertex run ./examples/sign
+vertex run ./examples/exchange
+vertex run --release ./examples/password -- "correct horse battery staple"
+```
+
+| Example | Shows |
+| --- | --- |
+| `hash` | SHA-256, SHA3-256 and BLAKE3 digests, one-shot and streaming |
+| `seal` | `sealBox`/`unbox`, AES-256-GCM with associated data, a tampered ciphertext failing |
+| `sign` | Ed25519, and ECDSA P-256 with DER encoding |
+| `exchange` | X25519 key agreement into a session key, and the hybrid `X25519MLKEM768` KEM |
+| `password` | Argon2id hashing and verification (`--release`: Argon2id is slow unoptimized) |
+
 ---
 
 ## Hashing

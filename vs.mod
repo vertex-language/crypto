@@ -1,4 +1,3 @@
-[module]
-name = "crypto"
-version = "0.1.0"
-vertex = "0.1"
+module crypto
+version 0.1.0
+vertex 0.1
