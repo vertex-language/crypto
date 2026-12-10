@@ -5,7 +5,8 @@ package crypto
 import { ByteBuffer } from "bytes"
 
 /// Authenticated encryption with associated data (RFC 5116):
-/// `ChaCha20Poly1305`, and the AES-GCM types later.
+/// `Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305` and
+/// `XChaCha20Poly1305`.
 ///
 /// `seal` encrypts and authenticates; `open` checks and decrypts, and on any
 /// failure returns `VerificationFailed` and no plaintext. Nonces are the

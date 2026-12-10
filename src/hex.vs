@@ -1,20 +1,12 @@
-// Lowercase hex, for digests and tags (a private copy until std's
-// `encoding/hex` lands).
+// Hex for digests and tags: std's encoder, and a decoder into a fixed
+// buffer that reports crypto's error kinds.
 
 package crypto
 
-const HEX_DIGITS: &static [uint8] = b"0123456789abcdef"
+import hex from "encoding/hex"
 
 internal func encodeHex(bytes: &[uint8]) -> string {
-    var out = String.withCapacity(bytes.len() * 2)
-    var i: uint = 0
-    while i < bytes.len() {
-        let b = bytes[i]
-        out.push(HEX_DIGITS[(b >> 4) as uint] as char)
-        out.push(HEX_DIGITS[(b & 15) as uint] as char)
-        i += 1
-    }
-    out
+    hex.encode(bytes)
 }
 
 internal func hexValue(c: uint8) -> Option<uint8> {

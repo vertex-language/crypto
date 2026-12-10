@@ -191,8 +191,15 @@ implement Poly1305 {
         storeLe32(&mut tag, 4, t1)
         storeLe32(&mut tag, 8, t2)
         storeLe32(&mut tag, 12, t3)
-        self.r = [0; 5]
-        self.pad = [0; 4]
         tag
+    }
+}
+
+implement Drop for Poly1305 {
+    func drop(&mut self) {
+        zeroizeWords(&mut self.r)
+        zeroizeWords(&mut self.h)
+        zeroizeWords(&mut self.pad)
+        zeroize(&mut self.buffer)
     }
 }

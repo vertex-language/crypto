@@ -24,14 +24,14 @@ implement<H: HashFunction> Hmac<H> {
     /// Starts a MAC with `key`. Any key length works, as RFC 2104 allows;
     /// keys longer than the hash's block are hashed first.
     public func new(key: &[uint8]) -> Hmac<H> {
-        var block: [uint8; 128] = [0; 128]
+        var block: [uint8; MAX_BLOCK_LENGTH] = [0; MAX_BLOCK_LENGTH]
         if key.len() > H.BLOCK_LENGTH {
             let digest = H.hash(key)
             copyInto(&mut block, digest.asBytes())
         } else {
             copyInto(&mut block, key)
         }
-        var pad: [uint8; 128] = [0; 128]
+        var pad: [uint8; MAX_BLOCK_LENGTH] = [0; MAX_BLOCK_LENGTH]
         var i: uint = 0
         while i < H.BLOCK_LENGTH {
             pad[i] = block[i] ^ 0x36

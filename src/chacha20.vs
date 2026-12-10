@@ -74,6 +74,40 @@ implement ChaCha20 {
     }
 }
 
+/// HChaCha20 (draft-irtf-cfrg-xchacha section 2.2): derives a 32-byte subkey
+/// from a 32-byte key and a 16-byte nonce prefix.
+internal func hChaCha20(key: &[uint8; 32], nonce16: &[uint8]) -> [uint8; 32] {
+    var x: [uint32; 16] = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+        loadLe32(key, 0), loadLe32(key, 4), loadLe32(key, 8), loadLe32(key, 12),
+        loadLe32(key, 16), loadLe32(key, 20), loadLe32(key, 24), loadLe32(key, 28),
+        loadLe32(nonce16, 0), loadLe32(nonce16, 4), loadLe32(nonce16, 8), loadLe32(nonce16, 12),
+    ]
+    var round = 0
+    while round < 10 {
+        quarterRound(&mut x, 0, 4, 8, 12)
+        quarterRound(&mut x, 1, 5, 9, 13)
+        quarterRound(&mut x, 2, 6, 10, 14)
+        quarterRound(&mut x, 3, 7, 11, 15)
+        quarterRound(&mut x, 0, 5, 10, 15)
+        quarterRound(&mut x, 1, 6, 11, 12)
+        quarterRound(&mut x, 2, 7, 8, 13)
+        quarterRound(&mut x, 3, 4, 9, 14)
+        round += 1
+    }
+    var out: [uint8; 32] = [0; 32]
+    storeLe32(&mut out, 0, x[0])
+    storeLe32(&mut out, 4, x[1])
+    storeLe32(&mut out, 8, x[2])
+    storeLe32(&mut out, 12, x[3])
+    storeLe32(&mut out, 16, x[12])
+    storeLe32(&mut out, 20, x[13])
+    storeLe32(&mut out, 24, x[14])
+    storeLe32(&mut out, 28, x[15])
+    zeroizeWords(&mut x)
+    out
+}
+
 implement Drop for ChaCha20 {
     func drop(&mut self) {
         var i: uint = 0

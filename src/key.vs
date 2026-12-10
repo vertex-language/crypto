@@ -3,6 +3,7 @@
 package crypto
 
 import { Debug, Formatter, Result as FmtResult } from "fmt"
+import random from "random"
 
 /// A secret key for MACs and AEADs.
 ///
@@ -22,6 +23,17 @@ implement SymmetricKey {
             return Err(Error.new(ErrorKind.InvalidLength, "crypto: empty key"))
         }
         Ok(SymmetricKey { bytes: sliceToVec(bytes) })
+    }
+
+    /// A new random key of `length` bytes from the OS generator, e.g. 32
+    /// for ChaCha20-Poly1305 or AES-256-GCM. Zero is `InvalidLength`.
+    public func generate(length: uint) -> Result<SymmetricKey> {
+        if length == 0 {
+            return Err(Error.new(ErrorKind.InvalidLength, "crypto: empty key"))
+        }
+        var bytes: Vec<uint8> = vec[0; length]
+        random.fill(bytes.asMutSlice())
+        Ok(SymmetricKey { bytes })
     }
 
     /// The key length in bytes.

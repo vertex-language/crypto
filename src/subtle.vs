@@ -33,3 +33,14 @@ public func zeroize(buffer: &mut [uint8]) {
     }
     let _ = blackBox(base)
 }
+
+/// `zeroize` for words: round keys, lane arrays, limbs.
+internal func zeroizeWords<T: Copy + Default>(buffer: &mut [T]) {
+    let base = buffer.asMutPtr()
+    var i: uint = 0
+    while i < buffer.len() {
+        unsafe { writeVolatile(base.add(i), T.default()) }
+        i += 1
+    }
+    let _ = blackBox(base)
+}

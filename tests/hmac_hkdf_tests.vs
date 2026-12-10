@@ -1,30 +1,15 @@
 package crypto_tests
 
+import hex from "encoding/hex"
+
 import { Hmac, Hkdf, Sha256, Sha384, Sha512, SymmetricKey, ErrorKind } from "crypto"
 
 func hexToBytes(text: &string) -> Vec<uint8> {
-    let digits = text.asBytes()
-    var out: Vec<uint8> = vec[]
-    var i: uint = 0
-    while i + 1 < digits.len() {
-        out.push(nibble(digits[i]) * 16 + nibble(digits[i + 1]))
-        i += 2
-    }
-    out
-}
-
-func nibble(c: uint8) -> uint8 {
-    if c >= 97 { c - 87 } else { c - 48 }
+    hex.decode(text).unwrap()
 }
 
 func hexOf(bytes: &[uint8]) -> string {
-    let digits = "0123456789abcdef".asBytes()
-    var out = String.new()
-    for b in bytes {
-        out.push(digits[(*b >> 4) as uint] as char)
-        out.push(digits[(*b & 15) as uint] as char)
-    }
-    out
+    hex.encode(bytes)
 }
 
 // RFC 4231: HMAC-SHA-2 test cases.

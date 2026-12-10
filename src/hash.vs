@@ -8,6 +8,10 @@ import { PhantomData } from "marker"
 /// The largest output of any hash here (SHA-512), in bytes.
 internal const MAX_OUTPUT_LENGTH: uint = 64
 
+/// The longest block of any `HashFunction` (SHA3-224's 144-byte rate), so
+/// HMAC can size its key block.
+internal const MAX_BLOCK_LENGTH: uint = 144
+
 /// A cryptographic hash function: `Sha256`, `Sha384`, `Sha512`, …
 ///
 /// Not core's `Hasher`, which returns a `uint64` for `HashMap` and has no

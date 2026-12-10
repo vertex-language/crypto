@@ -35,6 +35,10 @@ internal func storeLe32(out: &mut [uint8], at: uint, v: uint32) {
     out[at + 3] = (v >> 24) as uint8
 }
 
+internal func loadLe64(b: &[uint8], at: uint) -> uint64 {
+    (loadLe32(b, at) as uint64) | ((loadLe32(b, at + 4) as uint64) << 32)
+}
+
 internal func storeLe64(out: &mut [uint8], at: uint, v: uint64) {
     storeLe32(out, at, v as uint32)
     storeLe32(out, at + 4, (v >> 32) as uint32)
