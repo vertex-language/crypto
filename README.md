@@ -1,30 +1,316 @@
 # crypto
 
-Official cryptography package for [Vertex](https://github.com/vertex-language/vertex): hashes, XOFs, MACs, key derivation, AEADs, key agreement, signatures, post-quantum KEMs and signatures, HPKE, and password hashing — written in pure Vertex with no C dependencies.
+Pure-Vertex cryptography library with zero C dependencies.
 
-- **The algorithm is the type.** `Sha256`, `Hmac<Sha256>`, `Hkdf<Sha384>`, `Aes256Gcm`, `ecdsa.PrivateKey<P256>`, `mlkem.PrivateKey<MlKem768>`. No string lookups and no runtime algorithm typos.
-- **Safe by construction.** Digests, tags, and secrets compare in constant time with `==`. Private keys, `SymmetricKey`, `SharedSecret`, and `SecretBytes`/`SecretVec`/`SecretString` zero themselves on drop and never print secret bytes. `verify` and `open` return `Result` with a single `VerificationFailed` error kind.
-- **Checked against standards and oracles.** Verified in `vertex test` against FIPS 180-4, 197, 202, 203, 204, NIST SP 800-38D, RFC 4231, 5869, 6070, 6979, 7748, 7914, 8017, 8032 (with ZIP 215), 8439, 8452, 9106, 9180, plus Go 1.27 and OpenSSL 4.1.1 cross-checks.
+- **Algorithms are types** — `Sha256`, `Hmac<Sha256>`, `Aes256Gcm`, `ecdsa.PrivateKey<P256>`, `mlkem.PrivateKey<MlKem768>`. No string lookups or runtime algorithm typos.
+- **Safe by default** — keys and secrets zeroize on drop and redact in `Debug`; digest/tag/secret `==` runs in constant time; every failed check returns `Err(ErrorKind.VerificationFailed)` without leaking why.
+- **No RNG plumbing** — key generation and nonces draw directly from the OS CSPRNG (`std/random`).
+
+## Installation
+
+```bash
+vertex add crypto --git https://github.com/vertex-language/crypto
+```
 
 ---
 
-## Packages
+## Hashing
 
-| Package | Contents |
+SHA-2 (`Sha256`, `Sha384`, `Sha512`, `Sha512_256`), SHA-3 (`Sha3_224/256/384/512`), `Shake128`/`Shake256`, and `Blake3`. Every hasher also implements `io.BlockingWriter` and `io.Writer`.
+
+```vertex
+import { Sha256, Sha3_256, Blake3, Digest } from "crypto"
+
+// One-shot
+let digest = Sha256.hash(b"hello")
+println("{digest}")                                   // 2cf24dba5fb0a30e…
+
+// Streaming
+var hasher = Sha256.new()
+hasher.update(b"hel")
+hasher.update(b"lo")
+assert(hasher.finalize() == digest)                   // constant-time ==
+
+// Parse and verify a hex digest
+let expected = Digest<Sha256>.fromHex("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")?
+assert(digest == expected)
+
+// SHA-3 and BLAKE3 (including XOF output)
+let sha3 = Sha3_256.hash(b"hello")
+let b3 = Blake3.hash(b"hello")
+let xof = Blake3.digest(b"hello", 64)
+```
+
+---
+
+## Message Authentication (HMAC)
+
+```vertex
+import { Hmac, Sha256 } from "crypto"
+
+let key = b"super-secret-signing-key"
+let tag = Hmac<Sha256>.sign(key, b"session=42")
+
+// Constant-time verification (returns Err(VerificationFailed) on mismatch)
+Hmac<Sha256>.verify(key, b"session=42", tag.asBytes())?
+
+// Streaming
+var mac = Hmac<Sha256>.new(key)
+mac.update(b"session=")
+mac.update(b"42")
+mac.finalizeAndVerify(tag.asBytes())?
+```
+
+---
+
+## Key Derivation (HKDF)
+
+Use HKDF for high-entropy secrets (ECDH/KEM outputs, master keys). For user passwords, use `crypto/password`.
+
+```vertex
+import { Hkdf, Sha256 } from "crypto"
+
+// One-shot SymmetricKey derivation
+let key = Hkdf<Sha256>.deriveKey(sharedSecret, salt, b"app v1 encryption", 32)?
+
+// Two-step extract + expand (e.g. TLS 1.3 key schedule)
+let hkdf = Hkdf<Sha256>.extract(salt, sharedSecret)
+var trafficKey: [uint8; 16] = [0; 16]
+hkdf.expand(b"traffic key", &mut trafficKey)?
+```
+
+---
+
+## Authenticated Encryption (AEAD)
+
+### Simple encryption with random nonces (`sealBox` / `unbox`)
+
+Handles nonce generation for you using `XChaCha20Poly1305` (24-byte random nonces):
+
+```vertex
+import { SymmetricKey, sealBox, unbox } from "crypto"
+
+let key = SymmetricKey.generate(32)?
+let sealed = sealBox(&key, b"top secret payload")?
+let plaintext = unbox(&key, sealed.asSlice())?
+```
+
+### AES-GCM, ChaCha20-Poly1305, and AES-256-GCM-SIV
+
+Never reuse a `(key, nonce)` pair with AES-GCM or ChaCha20-Poly1305. Use `Aes256GcmSiv` if you need nonce-misuse resistance.
+
+```vertex
+import { Aes256Gcm, ChaCha20Poly1305, SymmetricKey } from "crypto"
+import random from "random"
+
+let key = SymmetricKey.generate(32)?
+let aead = Aes256Gcm.fromKey(&key)?
+
+var nonce: [uint8; 12] = [0; 12]
+random.fill(&mut nonce)
+
+let sealed = aead.seal(&nonce, b"secret message", b"associated header")
+let opened = aead.open(&nonce, sealed.asSlice(), b"associated header")?
+```
+
+For zero-allocation record layers, use `sealInPlace(&nonce, aad, &mut buffer)` and `openInPlace(&nonce, aad, slice)` (zeroes the buffer on authentication failure).
+
+---
+
+## Password Hashing
+
+Defaults to **Argon2id** with OWASP parameters (`19 MiB`, 2 iterations, 1 lane) stored as standard PHC strings. `verify` also reads legacy **bcrypt** (`$2a$`/`$2b$`/`$2y$`) and **scrypt** (`$scrypt$`) hashes.
+
+```vertex
+import password from "crypto/password"
+
+// Async (offloaded to the blocking thread pool)
+let encoded = password.hash(b"correct horse battery staple").await
+password.verify(b"correct horse battery staple", encoded.asStr()).await?
+
+// Upgrade older bcrypt/scrypt or lower-cost hashes on login
+if password.needsRehash(encoded.asStr()) {
+    let upgraded = password.hash(b"correct horse battery staple").await
+}
+```
+
+Synchronous forms (`hashBlocking`, `verifyBlocking`) and low-level KDFs (`Pbkdf2<H>`, `Scrypt`, `Argon2id.owasp().withMemory(…)`) are in the same package.
+
+---
+
+## Signatures
+
+### Ed25519 (recommended default)
+
+```vertex
+import ed25519 from "crypto/ed25519"
+
+let privateKey = ed25519.PrivateKey.generate()
+let publicKey = privateKey.publicKey()
+
+let sig = privateKey.sign(b"sign this message")
+publicKey.verify(b"sign this message", &sig)?
+```
+
+### ECDSA (P-256, P-384, P-521)
+
+Uses hedged RFC 6979 nonces and encodes signatures to ASN.1 DER (`toDer`, for TLS/X.509) or fixed width (`toFixed`, for JOSE/JWT):
+
+```vertex
+import { P256 } from "crypto"
+import ecdsa from "crypto/ecdsa"
+
+let privateKey = ecdsa.PrivateKey<P256>.generate()
+let publicKey = privateKey.publicKey()
+
+let sig = privateKey.sign(b"hello ecdsa")
+publicKey.verify(b"hello ecdsa", &sig)?
+
+let derBytes = sig.toDer()
+let parsed = ecdsa.Signature<P256>.fromDer(derBytes.asSlice())?
+```
+
+### RSA (PSS, PKCS #1 v1.5, and OAEP)
+
+Keys smaller than 2048 bits are rejected. Padding is always passed explicitly:
+
+```vertex
+import { Sha256 } from "crypto"
+import rsa from "crypto/rsa"
+
+let privateKey = rsa.PrivateKey.generate(2048)?
+let publicKey = privateKey.publicKey()
+
+// Signing & verification (PSS or Pkcs1v15)
+let sig = privateKey.sign(b"document", rsa.Pss<Sha256>.new())?
+publicKey.verify(b"document", sig.asSlice(), rsa.Pss<Sha256>.new())?
+
+// RSA-OAEP encryption
+let ct = publicKey.encrypt(b"short secret", rsa.Oaep<Sha256>.new(), b"")?
+let pt = privateKey.decrypt(ct.asSlice(), rsa.Oaep<Sha256>.new(), b"")?
+```
+
+### Loading Any PEM Key (`Signer` / `AnyPrivateKey`)
+
+`AnyPrivateKey.fromPem` reads PKCS #8 (`PRIVATE KEY`) as well as legacy `EC PRIVATE KEY` and `RSA PRIVATE KEY` PEMs and implements `Signer`:
+
+```vertex
+import { AnyPrivateKey, Signer } from "crypto"
+
+let key = AnyPrivateKey.fromPem(pemText)?
+let signer: Box<dyn Signer> = Box.new(key)
+let sig = signer.sign(b"tls handshake transcript")?
+```
+
+---
+
+## Key Agreement (X25519 & ECDH)
+
+`SharedSecret` is not used directly as a cipher key — derive one with `deriveKey<H>`:
+
+```vertex
+import { Sha256 } from "crypto"
+import x25519 from "crypto/x25519"
+
+let alice = x25519.PrivateKey.generate()
+let bob = x25519.PrivateKey.generate()
+
+let aliceSecret = alice.sharedSecret(&bob.publicKey())?
+let bobSecret = bob.sharedSecret(&alice.publicKey())?
+
+let sessionKey = aliceSecret.deriveKey<Sha256>(b"salt", b"session key", 32)?
+```
+
+NIST ECDH follows the exact same API with `ecdh.PrivateKey<P256>` (`P384`, `P521`).
+
+---
+
+## Post-Quantum Cryptography
+
+### ML-KEM (FIPS 203) & Hybrid `X25519MLKEM768`
+
+```vertex
+import { MlKem768, X25519MlKem768 } from "crypto"
+import mlkem from "crypto/mlkem"
+import hybrid from "crypto/hybrid"
+
+// Pure ML-KEM-768 (or MlKem1024)
+let dk = mlkem.PrivateKey<MlKem768>.generate()
+let ek = dk.publicKey()
+let (senderSecret, ct) = ek.encapsulate()
+let receiverSecret = dk.decapsulate(ct.asBytes())?
+
+// TLS hybrid group X25519MLKEM768 (1216-byte pk, 1120-byte ct, 64-byte secret)
+let hPriv = hybrid.PrivateKey<X25519MlKem768>.generate()
+let (hSender, hCt) = hPriv.publicKey().encapsulate()
+let hReceiver = hPriv.decapsulate(hCt.asSlice())?
+```
+
+### ML-DSA (FIPS 204)
+
+```vertex
+import mldsa from "crypto/mldsa"
+
+let privateKey = mldsa.PrivateKey<mldsa.MlDsa65>.generate()
+let publicKey = privateKey.publicKey()
+
+let sig = privateKey.sign(b"post-quantum payload", b"app-context")?
+publicKey.verify(b"post-quantum payload", b"app-context", &sig)?
+```
+
+---
+
+## HPKE (RFC 9180)
+
+```vertex
+import hpke from "crypto/hpke"
+import x25519 from "crypto/x25519"
+
+let suite = hpke.Suite.x25519Aes128Gcm()
+let recipientKey = x25519.PrivateKey.generate()
+let recipientPub = recipientKey.publicKey().toBytes()
+
+let (enc, var sender) = hpke.Sender.new(suite, &recipientPub, b"app-info")?
+let ciphertext = sender.seal(b"aad", b"hello recipient")?
+
+let privBytes = recipientKey.toBytes()
+var recipient = hpke.Recipient.new(suite, privBytes.exposeSecret(), enc.asSlice(), b"app-info")?
+let plaintext = recipient.open(b"aad", ciphertext.asSlice())?
+```
+
+---
+
+## Key Encodings (PEM & DER)
+
+All key-pair packages (`ed25519`, `x25519`, `ecdsa`, `ecdh`, `rsa`) share the same encoding methods:
+
+| Format | Methods | Notes |
+| --- | --- | --- |
+| Raw bytes | `fromBytes` / `toBytes` | 32-byte keys, uncompressed EC points, ML-KEM/ML-DSA seeds |
+| DER | `fromDer` / `toDer` | PKCS #8 for private keys, SubjectPublicKeyInfo for public keys |
+| PEM | `fromPem` / `toPem` | Writes PKCS #8 / SPKI; `fromPem` also reads legacy `RSA PRIVATE KEY` and `EC PRIVATE KEY` |
+
+Private key exports return `SecretBytes<N>`, `SecretVec`, or `SecretString` (zeroed on drop; bytes accessed via `.exposeSecret()`).
+
+---
+
+## Package Map
+
+| Package | Purpose |
 | --- | --- |
-| `crypto` | `Sha256`, `Sha384`, `Sha512`, `Sha512_256`, `Sha3_224/256/384/512`, `Shake128`, `Shake256`, `Blake3`, `HashFunction`, `ExtendableOutput`, `Digest<H>`, `Hmac<H>`, `Tag<H>`, `Hkdf<H>`, `Aead`, `Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `sealBox`/`unbox`, `SymmetricKey`, `SharedSecret`, `SecretBytes`/`SecretVec`/`SecretString`, `Kem`, `Signer`, `Verifier`, `SignatureAlgorithm`, `AnyPrivateKey`, `P256`/`P384`/`P521`, `MlKem768`/`MlKem1024`, `X25519MlKem768`, `constantTimeEquals`, `zeroize`, `Error`/`Result` |
-| `crypto/x25519` | X25519 key agreement (`PrivateKey`, `PublicKey`, PKCS#8/SPKI DER & PEM) |
-| `crypto/ed25519` | Ed25519 signing and ZIP 215 verification (`PrivateKey`, `PublicKey`, `Signature`, `Signer`/`Verifier`, DER & PEM) |
-| `crypto/ecdh` | NIST ECDH (`PrivateKey<C>`, `PublicKey<C>` for `P256`, `P384`, `P521`, DER & PEM) |
-| `crypto/ecdsa` | NIST ECDSA (`PrivateKey<C>`, `PublicKey<C>`, `Signature<C>` for `P256`, `P384`, `P521`; hedged RFC 6979, DER & fixed, `Signer`/`Verifier`, DER & PEM) |
-| `crypto/rsa` | RSA (`PrivateKey`, `PublicKey`, `Pss<H>`, `Pkcs1v15<H>`, `Oaep<H>`, `withPadding` `Signer`/`Verifier`, >= 2048-bit enforcement, PKCS#8/PKCS#1/SPKI DER & PEM) |
-| `crypto/mlkem` | FIPS 203 ML-KEM (`PrivateKey<P>`, `PublicKey<P>`, `Ciphertext<P>` for `MlKem768`, `MlKem1024`; implements `Kem`) |
-| `crypto/hybrid` | TLS group `X25519MLKEM768` (`PrivateKey<X25519MlKem768>`, `PublicKey<X25519MlKem768>`; implements `Kem`) |
-| `crypto/mldsa` | FIPS 204 ML-DSA (`PrivateKey<P>`, `PublicKey<P>`, `Signature<P>` for `MlDsa44`, `MlDsa65`, `MlDsa87`) |
-| `crypto/hpke` | RFC 9180 HPKE Base mode (`Suite`, `Sender`, `Recipient` over X25519/P-256, HKDF-SHA256/384/512, AES-128/256-GCM & ChaCha20-Poly1305) |
-| `crypto/password` | Argon2id (OWASP defaults, PHC format, async `hash`/`verify` + blocking forms, `needsRehash`), `Pbkdf2<H>`, `Scrypt`, and bcrypt (`$2a$`/`$2b$`/`$2y$`) verification |
-| `crypto/insecure` | Broken legacy hashes (`Sha1`, `Md5`) for protocol compatibility only |
-| `crypto/hazmat` | Unauthenticated low-level building blocks (`Aes128`, `Aes256`, `ChaCha20`, `Poly1305`, `Ghash`, `aeadSealDetached`/`aeadOpenDetached`) |
+| `crypto` | Hashes (SHA-2, SHA-3, SHAKE, BLAKE3), HMAC, HKDF, AEADs (`Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `sealBox`/`unbox`), `SymmetricKey`, `SharedSecret`, secret buffers, `Kem`, `Signer`, `Verifier`, `AnyPrivateKey`, curve/KEM markers |
+| `crypto/ed25519` | Ed25519 signing and ZIP 215 verification |
+| `crypto/x25519` | X25519 Diffie–Hellman key agreement |
+| `crypto/ecdsa` | ECDSA over `P256`, `P384`, `P521` |
+| `crypto/ecdh` | ECDH over `P256`, `P384`, `P521` |
+| `crypto/rsa` | RSA-PSS, RSA-PKCS#1 v1.5, RSA-OAEP (≥ 2048 bits) |
+| `crypto/mlkem` | FIPS 203 ML-KEM-768 and ML-KEM-1024 |
+| `crypto/hybrid` | TLS `X25519MLKEM768` hybrid KEM |
+| `crypto/mldsa` | FIPS 204 ML-DSA-44, ML-DSA-65, ML-DSA-87 |
+| `crypto/hpke` | RFC 9180 HPKE Base mode |
+| `crypto/password` | Argon2id (OWASP PHC), PBKDF2, scrypt, bcrypt verification |
+| `crypto/insecure` | Legacy broken hashes (`Sha1`, `Md5`) for protocol compatibility only |
+| `crypto/hazmat` | Unauthenticated low-level primitives (`Aes128`, `Aes256`, `ChaCha20`, `Poly1305`, `Ghash`, detached AEAD) |
 
 ---
 
