@@ -1,8 +1,8 @@
 // Minimal strict ASN.1 DER reader/writer and PEM codec (module-internal).
 //
-// Just enough for PKCS #8 (`PRIVATE KEY`), SubjectPublicKeyInfo (`PUBLIC KEY`),
-// and reading legacy PKCS #1 (`RSA PRIVATE KEY`) and SEC 1 (`EC PRIVATE KEY`).
-// Full X.509 and ASN.1 live in `tls`.
+// Enough for PKCS #8 (`PRIVATE KEY`), SubjectPublicKeyInfo (`PUBLIC KEY`),
+// legacy PKCS #1 (`RSA PRIVATE KEY`) and SEC 1 (`EC PRIVATE KEY`), and the
+// certificates `crypto/x509` reads.
 
 package crypto
 
@@ -223,6 +223,43 @@ implement<a> DerReader<a> {
         } else {
             Ok(())
         }
+    }
+
+    /// Reads the next element whatever its tag, returning the tag and body.
+    internal func readAny(&mut self) -> Result<(uint8, &a [uint8])> {
+        match self.peekTag() {
+            Some(tag) => {
+                let body = self.readTlv(tag)?
+                Ok((tag, body))
+            }
+            None => Err(derErr())
+        }
+    }
+
+    /// Reads an element with `expectedTag`, returning its whole encoding
+    /// (tag and length included), as a signature covers.
+    internal func readRawTlv(&mut self, expectedTag: uint8) -> Result<&a [uint8]> {
+        let start = self.pos
+        let _ = self.readTlv(expectedTag)?
+        Ok(&self.data[start..self.pos])
+    }
+
+    /// Reads an element with `tag` if it's next, else `None`.
+    internal func readOptional(&mut self, tag: uint8) -> Result<Option<&a [uint8]>> {
+        if self.peekTag() == Some(tag) {
+            Ok(Some(self.readTlv(tag)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Reads a DER BOOLEAN.
+    internal func readBool(&mut self) -> Result<bool> {
+        let body = self.readTlv(0x01)?
+        if body.len() != 1 || (body[0] != 0 && body[0] != 0xff) {
+            return Err(derErr())
+        }
+        Ok(body[0] == 0xff)
     }
 }
 

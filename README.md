@@ -228,6 +228,42 @@ let signer: Box<dyn Signer> = Box.new(key)
 let sig = signer.sign(b"tls handshake transcript")?
 ```
 
+`AnyPublicKey` is the other side: it reads any `PUBLIC KEY` (SubjectPublicKeyInfo) and checks a signature by its TLS scheme. ECDSA signatures are DER, as in TLS and X.509.
+
+```vertex
+import { AnyPublicKey, SignatureAlgorithm } from "crypto"
+
+let key = AnyPublicKey.fromPem(publicPem)?
+key.verify(SignatureAlgorithm.EcdsaP256Sha256, message, signature)?
+```
+
+## Certificates (X.509)
+
+`crypto/x509` reads certificates, verifies chains, and issues them. It's what [`tls`](https://github.com/vertex-language/tls) uses, and it can be used without TLS.
+
+```vertex
+import x509 from "crypto/x509"
+
+let leaf = x509.Certificate.fromPem(leafPem)?
+let roots = x509.Certificate.parsePem(bundlePem)?
+let options = x509.VerifyOptions.new(nowSecs).withName("example.com")
+let chain = x509.verifyChain(&leaf, &intermediates, &roots, &options)?
+println("{} issued by {}", leaf.subject(), chain[chain.len() - 1].subject())
+```
+
+- `verifyChain` builds a path to one of the roots and checks validity dates, CA and path-length constraints, key usage and extended key usage (`Purpose.ServerAuth`, `ClientAuth`, `Any`), DNS and IP name constraints, and every signature. A failure says why with `x509.ErrorKind`: `UnknownIssuer`, `Expired`, `NameMismatch`, `BadSignature` and so on.
+- `matchesName` follows RFC 6125: subject alternative names only (never the Common Name), wildcards in the leftmost label, and IP addresses compared as addresses.
+- Signatures may be RSA (PKCS #1 v1.5 and PSS), ECDSA or Ed25519.
+- `CertificateBuilder` issues certificates for tests and private CAs:
+
+```vertex
+let caKey = ecdsa.PrivateKey<P256>.generate()
+let ca = x509.CertificateBuilder.new("My CA").asCa(Some(0)).selfSigned(&caKey)?
+let leafKey = ecdsa.PrivateKey<P256>.generate()
+let leaf = x509.CertificateBuilder.new("server").addDnsName("localhost")
+    .signedBy(&leafKey.publicKeyDer(), &ca, &caKey)?
+```
+
 ---
 
 ## Key Agreement (X25519 & ECDH)
@@ -324,7 +360,7 @@ Private key exports return `SecretBytes<N>`, `SecretVec`, or `SecretString` (zer
 
 | Package | Purpose |
 | --- | --- |
-| `crypto` | Hashes (SHA-2, SHA-3, SHAKE, BLAKE3), HMAC, HKDF, AEADs (`Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `sealBox`/`unbox`), `SymmetricKey`, `SharedSecret`, secret buffers, `Kem`, `Signer`, `Verifier`, `AnyPrivateKey`, curve/KEM markers |
+| `crypto` | Hashes (SHA-2, SHA-3, SHAKE, BLAKE3), HMAC, HKDF, AEADs (`Aes128Gcm`, `Aes256Gcm`, `Aes256GcmSiv`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `sealBox`/`unbox`), `SymmetricKey`, `SharedSecret`, secret buffers, `Kem`, `Signer`, `Verifier`, `AnyPrivateKey`, `AnyPublicKey`, curve/KEM markers |
 | `crypto/ed25519` | Ed25519 signing and ZIP 215 verification |
 | `crypto/x25519` | X25519 Diffie–Hellman key agreement |
 | `crypto/ecdsa` | ECDSA over `P256`, `P384`, `P521` |
@@ -333,6 +369,7 @@ Private key exports return `SecretBytes<N>`, `SecretVec`, or `SecretString` (zer
 | `crypto/mlkem` | FIPS 203 ML-KEM-768 and ML-KEM-1024 |
 | `crypto/hybrid` | TLS `X25519MLKEM768` hybrid KEM |
 | `crypto/mldsa` | FIPS 204 ML-DSA-44, ML-DSA-65, ML-DSA-87 |
+| `crypto/x509` | X.509 certificates: parsing, chain verification, name matching, issuing |
 | `crypto/hpke` | RFC 9180 HPKE Base mode |
 | `crypto/password` | Argon2id (OWASP PHC), PBKDF2, scrypt, bcrypt verification |
 | `crypto/insecure` | Legacy broken hashes (`Sha1`, `Md5`) for protocol compatibility only |
