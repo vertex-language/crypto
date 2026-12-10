@@ -1,4 +1,4 @@
-// Minimal strict ASN.1 DER reader/writer and PEM codec (crate-internal).
+// Minimal strict ASN.1 DER reader/writer and PEM codec (module-internal).
 //
 // Just enough for PKCS #8 (`PRIVATE KEY`), SubjectPublicKeyInfo (`PUBLIC KEY`),
 // and reading legacy PKCS #1 (`RSA PRIVATE KEY`) and SEC 1 (`EC PRIVATE KEY`).

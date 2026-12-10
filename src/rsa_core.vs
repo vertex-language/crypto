@@ -1,7 +1,7 @@
 // RSA core operations (RFC 8017): constant-time CRT decryption/signing,
 // RSASSA-PSS, RSASSA-PKCS1-v1_5, RSAES-OAEP, and PKCS#8/PKCS#1/SPKI codecs.
 //
-// Crate-internal so both `crypto/rsa` and `crypto.AnyPrivateKey` share one
+// Module-internal so both `crypto/rsa` and `crypto.AnyPrivateKey` share one
 // implementation.
 
 package crypto

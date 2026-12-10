@@ -794,7 +794,7 @@ func p521Spec() -> CurveSpec<9> {
 }
 
 // ============================================================================
-// Crate-internal dispatchers for `crypto/ecdh` and `crypto/ecdsa`
+// Module-internal dispatchers for `crypto/ecdh` and `crypto/ecdsa`
 // ============================================================================
 
 internal func nistValidateScalar(fieldSize: uint, bytes: &[uint8]) -> bool {

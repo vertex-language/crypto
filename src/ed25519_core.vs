@@ -1,4 +1,4 @@
-// Ed25519 core scalar/point arithmetic (crate-internal so both
+// Ed25519 core scalar/point arithmetic (module-internal so both
 // `crypto/ed25519` and `crypto.AnyPrivateKey` share one implementation).
 
 package crypto
