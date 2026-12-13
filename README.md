@@ -8,6 +8,16 @@ Pure-Vertex cryptography library with zero C dependencies.
 
 ## Installation
 
+Install Vertex, if you haven't yet:
+
+```bash
+curl -fsSL https://vertex-language.github.io/install.sh | sh
+```
+
+On Windows, run `irm https://vertex-language.github.io/install.ps1 | iex` in PowerShell.
+
+Then add `crypto` to your module:
+
 ```bash
 vertex add crypto --git https://github.com/vertex-language/crypto
 ```
