@@ -23,13 +23,15 @@ irm https://vertex-language.github.io/install.ps1 | iex
 Then add `crypto` to your module:
 
 ```bash
-vertex add crypto --git https://github.com/vertex-language/crypto
+vertex add crypto
 ```
 
-That writes this line to your `vs.mod`:
+That adds this entry to your `vs.mod`:
 
-```
-require crypto git https://github.com/vertex-language/crypto
+```pkl
+deps {
+    crypto = "*"
+}
 ```
 
 ## Run the examples
