@@ -9,17 +9,16 @@
 package ecdsa
 
 import hex from "encoding/hex"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { Hash, Hasher } from "hash"
 import { PhantomData } from "marker"
 import random from "random"
 import {
-    Curve, Digest, Error, ErrorKind, HashFunction, P256, P384, P521,
-    Result, SecretString, SecretVec, SignatureAlgorithm, Signer, Verifier,
-    copyInto, decodeEcPrivateDer, decodeEcSpki, encodeEcPkcs8,
-    nistEcdsaSign, nistEcdsaVerify, nistGenerateScalar, nistPublicKey,
-    nistSpkiDer, nistValidatePoint, nistValidateScalar, pemDecode, pemEncode,
-    sliceToVec, zeroize,
+    Curve, Digest, Error, ErrorKind, HashFunction, P256, P384, P521, SecretString, SecretVec,
+    SignatureAlgorithm, Signer, Verifier, copyInto, decodeEcPrivateDer, decodeEcSpki, encodeEcPkcs8,
+    nistEcdsaSign, nistEcdsaVerify, nistGenerateScalar, nistPublicKey, nistSpkiDer,
+    nistValidatePoint, nistValidateScalar, pemDecode, pemDecodeSecret, pemEncode, sliceToVec,
+    zeroize,
 } from "crypto"
 
 /// An ECDSA private key on curve `C` (`P256`, `P384` or `P521`). Zeroed on drop.
@@ -52,14 +51,14 @@ implement<C: Curve> PrivateKey<C> {
     }
 
     /// Loads a big-endian private scalar (`C.FIELD_SIZE` bytes).
-    public func fromBytes(bytes: &[uint8]) -> Result<PrivateKey<C>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PrivateKey<C> {
         if bytes.len() != C.FIELD_SIZE {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid private key length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid private key length")
         }
         if !nistValidateScalar(C.FIELD_SIZE, bytes) {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdsa: private key scalar out of range"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/ecdsa: private key scalar out of range")
         }
-        Ok(PrivateKey { scalar: sliceToVec(bytes), curve: PhantomData })
+        PrivateKey { scalar: sliceToVec(bytes), curve: PhantomData }
     }
 
     /// Exports the private scalar inside a zeroizing `SecretVec`.
@@ -68,21 +67,18 @@ implement<C: Curve> PrivateKey<C> {
     }
 
     /// Parses PKCS #8 or legacy SEC 1 (`EC PRIVATE KEY`) DER.
-    public func fromDer(der: &[uint8]) -> Result<PrivateKey<C>> {
+    public func fromDer(der: &[uint8]) raises Error -> PrivateKey<C> {
         let (_, scalar) = decodeEcPrivateDer(der, Some(C.FIELD_SIZE))?
-        Ok(PrivateKey { scalar, curve: PhantomData })
+        PrivateKey { scalar, curve: PhantomData }
     }
 
     /// Parses PKCS #8 (`PRIVATE KEY`) or legacy `EC PRIVATE KEY` PEM.
-    public func fromPem(pem: &string) -> Result<PrivateKey<C>> {
-        let (label, var der) = pemDecode(pem)?
-        let res = if label.asStr() == "PRIVATE KEY" || label.asStr() == "EC PRIVATE KEY" {
-            PrivateKey<C>.fromDer(der.asSlice())
-        } else {
-            Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: expected PRIVATE KEY or EC PRIVATE KEY PEM"))
+    public func fromPem(pem: &string) raises Error -> PrivateKey<C> {
+        let (label, der) = pemDecodeSecret(pem)?
+        if label.asStr() != "PRIVATE KEY" && label.asStr() != "EC PRIVATE KEY" {
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: expected PRIVATE KEY or EC PRIVATE KEY PEM")
         }
-        zeroize(der.asMutSlice())
-        res
+        PrivateKey<C>.fromDer(der.exposeSecret())?
     }
 
     /// Exports as PKCS #8 DER inside a zeroizing `SecretVec`.
@@ -134,8 +130,8 @@ implement<C: Curve> PrivateKey<C> {
 }
 
 implement<C: Curve> Debug for PrivateKey<C> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("ecdsa.PrivateKey<{}>(..)", C.NAME).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("ecdsa.PrivateKey<{}>(..)", C.NAME).asStr())?
     }
 }
 
@@ -155,21 +151,21 @@ implement<C: Curve> Signer for PrivateKey<C> {
         nistSpkiDer(C.FIELD_SIZE, pubBytes.asSlice())
     }
 
-    func sign(&self, message: &[uint8]) -> Result<Vec<uint8>> {
-        Ok(PrivateKey.sign(self, message).toDer())
+    func sign(&self, message: &[uint8]) raises Error -> Vec<uint8> {
+        PrivateKey.sign(self, message).toDer()
     }
 }
 
 implement<C: Curve> PublicKey<C> {
     /// Parses an uncompressed SEC 1 public key (`0x04 || X || Y`).
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey<C>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey<C> {
         if bytes.len() != C.UNCOMPRESSED_SIZE {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid public key length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid public key length")
         }
         if !nistValidatePoint(C.FIELD_SIZE, bytes) {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdsa: point is not on curve"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/ecdsa: point is not on curve")
         }
-        Ok(PublicKey { bytes: sliceToVec(bytes), curve: PhantomData })
+        PublicKey { bytes: sliceToVec(bytes), curve: PhantomData }
     }
 
     /// The uncompressed SEC 1 encoding (`0x04 || X || Y`).
@@ -178,18 +174,18 @@ implement<C: Curve> PublicKey<C> {
     }
 
     /// Parses SubjectPublicKeyInfo DER.
-    public func fromDer(der: &[uint8]) -> Result<PublicKey<C>> {
+    public func fromDer(der: &[uint8]) raises Error -> PublicKey<C> {
         let pt = decodeEcSpki(der, C.FIELD_SIZE)?
-        Ok(PublicKey { bytes: pt, curve: PhantomData })
+        PublicKey { bytes: pt, curve: PhantomData }
     }
 
     /// Parses PEM `PUBLIC KEY`.
-    public func fromPem(pem: &string) -> Result<PublicKey<C>> {
+    public func fromPem(pem: &string) raises Error -> PublicKey<C> {
         let (label, der) = pemDecode(pem)?
         if label.asStr() != "PUBLIC KEY" {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: expected PUBLIC KEY PEM"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: expected PUBLIC KEY PEM")
         }
-        PublicKey<C>.fromDer(der.asSlice())
+        PublicKey<C>.fromDer(der.asSlice())?
     }
 
     /// Encodes as SubjectPublicKeyInfo DER.
@@ -204,23 +200,21 @@ implement<C: Curve> PublicKey<C> {
     }
 
     /// Verifies `signature` over `message` using the curve's paired hash.
-    public func verify(&self, message: &[uint8], signature: &Signature<C>) -> Result<()> {
+    public func verify(&self, message: &[uint8], signature: &Signature<C>) raises Error {
         let digest = C.hashMessage(message)
-        self.verifyDigest(&digest, signature)
+        self.verifyDigest(&digest, signature)?
     }
 
     /// Verifies `signature` over a precomputed `digest`.
-    public func verifyDigest<H: HashFunction>(&self, digest: &Digest<H>, signature: &Signature<C>) -> Result<()> {
-        if nistEcdsaVerify(
+    public func verifyDigest<H: HashFunction>(&self, digest: &Digest<H>, signature: &Signature<C>) raises Error {
+        if !nistEcdsaVerify(
             C.FIELD_SIZE,
             self.bytes.asSlice(),
             digest.asBytes(),
             signature.r.asSlice(),
             signature.s.asSlice(),
         ) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
     }
 }
@@ -230,12 +224,13 @@ implement<C: Curve> Verifier for PublicKey<C> {
         C.SIGNATURE_ALGORITHM
     }
 
-    func verify(&self, message: &[uint8], signature: &[uint8]) -> Result<()> {
-        let sig = match Signature<C>.fromDer(signature) {
-            Ok(s) => s
-            Err(_) => return Err(Error.verificationFailed())
+    func verify(&self, message: &[uint8], signature: &[uint8]) raises Error {
+        let sig = try {
+            Signature<C>.fromDer(signature)?
+        } except {
+            raise Error.verificationFailed()
         }
-        PublicKey.verify(self, message, &sig)
+        PublicKey.verify(self, message, &sig)?
     }
 }
 
@@ -260,8 +255,8 @@ implement<C: Curve> Hash for PublicKey<C> {
 }
 
 implement<C: Curve> Debug for PublicKey<C> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("ecdsa.PublicKey<{}>({})", C.NAME, hex.encode(self.bytes.asSlice())).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("ecdsa.PublicKey<{}>({})", C.NAME, hex.encode(self.bytes.asSlice())).asStr())?
     }
 }
 
@@ -343,13 +338,13 @@ func decodeDerPositiveInt(data: &[uint8], pos: uint, fieldSize: uint) -> Option<
 implement<C: Curve> Signature<C> {
     /// Parses a fixed-width `r || s` signature (`2 * C.FIELD_SIZE` bytes),
     /// as used in JOSE/JWS.
-    public func fromFixed(bytes: &[uint8]) -> Result<Signature<C>> {
+    public func fromFixed(bytes: &[uint8]) raises Error -> Signature<C> {
         if bytes.len() != 2 * C.FIELD_SIZE {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid fixed signature length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ecdsa: invalid fixed signature length")
         }
         let r = sliceToVec(&bytes[0..C.FIELD_SIZE])
         let s = sliceToVec(&bytes[C.FIELD_SIZE..2 * C.FIELD_SIZE])
-        Ok(Signature { r, s, curve: PhantomData })
+        Signature { r, s, curve: PhantomData }
     }
 
     /// Encodes as fixed-width `r || s` (`2 * C.FIELD_SIZE` bytes).
@@ -361,29 +356,29 @@ implement<C: Curve> Signature<C> {
     }
 
     /// Parses a strict ASN.1 DER `Ecdsa-Sig-Value` (`SEQUENCE { INTEGER r, INTEGER s }`).
-    public func fromDer(der: &[uint8]) -> Result<Signature<C>> {
+    public func fromDer(der: &[uint8]) raises Error -> Signature<C> {
         if der.len() < 6 || der[0] != 0x30 {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER signature"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER signature")
         }
         let (seqLen, bodyStart) = match decodeDerLen(der, 1) {
             Some(v) => v
-            None => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER length"))
+            None => raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER length")
         }
         if bodyStart + seqLen != der.len() {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: trailing bytes in DER signature"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: trailing bytes in DER signature")
         }
         let (r, pos1) = match decodeDerPositiveInt(der, bodyStart, C.FIELD_SIZE) {
             Some(v) => v
-            None => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER r integer"))
+            None => raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER r integer")
         }
         let (s, pos2) = match decodeDerPositiveInt(der, pos1, C.FIELD_SIZE) {
             Some(v) => v
-            None => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER s integer"))
+            None => raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: invalid DER s integer")
         }
         if pos2 != der.len() {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: trailing bytes in DER sequence"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ecdsa: trailing bytes in DER sequence")
         }
-        Ok(Signature { r, s, curve: PhantomData })
+        Signature { r, s, curve: PhantomData }
     }
 
     /// Encodes as canonical ASN.1 DER `SEQUENCE { INTEGER r, INTEGER s }`.
@@ -423,8 +418,8 @@ implement<C: Curve> PartialEq for Signature<C> {
 implement<C: Curve> Eq for Signature<C> {}
 
 implement<C: Curve> Debug for Signature<C> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         f.writeStr(format("ecdsa.Signature<{}>(r={}, s={})",
-            C.NAME, hex.encode(self.r.asSlice()), hex.encode(self.s.asSlice())).asStr())
+            C.NAME, hex.encode(self.r.asSlice()), hex.encode(self.s.asSlice())).asStr())?
     }
 }

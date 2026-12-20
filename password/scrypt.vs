@@ -3,8 +3,8 @@
 package password
 
 import {
-    Error, ErrorKind, Result, Sha256, SymmetricKey,
-    copyInto, loadLe32, rotl32, storeLe32, zeroize, zeroizeWords,
+    Error, ErrorKind, SecretVec, Sha256, SymmetricKey, copyInto, loadLe32, rotl32, storeLe32,
+    zeroize, zeroizeWords,
 } from "crypto"
 
 /// scrypt parameters (`N = 2^logN`, block size `r`, parallelization `p`).
@@ -159,14 +159,14 @@ func roMix(bBytes: &mut [uint8], n: uint, r: uint) {
 implement Scrypt {
     /// Creates validated scrypt parameters (`N = 2^logN`, `1 <= logN <= 22`,
     /// `r >= 1`, `p >= 1`).
-    public func new(logN: uint8, r: uint32, p: uint32) -> Result<Scrypt> {
+    public func new(logN: uint8, r: uint32, p: uint32) raises Error -> Scrypt {
         if logN < 1 || logN > 22 || r == 0 || p == 0 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/password: invalid scrypt parameters"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/password: invalid scrypt parameters")
         }
         if (r as uint64) * (p as uint64) >= (1 as uint64) << 30 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/password: scrypt r * p too large"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/password: scrypt r * p too large")
         }
-        Ok(Scrypt { logN, r, p })
+        Scrypt { logN, r, p }
     }
 
     /// Standard interactive parameters (`logN = 15`, `r = 8`, `p = 1`).
@@ -175,9 +175,9 @@ implement Scrypt {
     }
 
     /// Derives `length` raw bytes.
-    public func deriveRaw(&self, password: &[uint8], salt: &[uint8], length: uint) -> Result<Vec<uint8>> {
+    public func deriveRaw(&self, password: &[uint8], salt: &[uint8], length: uint) raises Error -> Vec<uint8> {
         if length == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/password: empty output length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/password: empty output length")
         }
         let n = (1 as uint) << (self.logN as uint32)
         let r = self.r as uint
@@ -195,14 +195,12 @@ implement Scrypt {
         var out: Vec<uint8> = vec[0; length]
         Pbkdf2<Sha256>.deriveInto(password, b.asSlice(), 1, out.asMutSlice())?
         zeroize(b.asMutSlice())
-        Ok(out)
+        out
     }
 
     /// Derives a `length`-byte `SymmetricKey`.
-    public func deriveKey(&self, password: &[uint8], salt: &[uint8], length: uint) -> Result<SymmetricKey> {
-        var raw = self.deriveRaw(password, salt, length)?
-        let key = SymmetricKey.fromBytes(raw.asSlice())
-        zeroize(raw.asMutSlice())
-        key
+    public func deriveKey(&self, password: &[uint8], salt: &[uint8], length: uint) raises Error -> SymmetricKey {
+        let raw = SecretVec.new(self.deriveRaw(password, salt, length)?)
+        SymmetricKey.fromBytes(raw.exposeSecret())?
     }
 }

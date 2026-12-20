@@ -10,14 +10,13 @@
 package mlkem
 
 import hex from "encoding/hex"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { blackBox } from "hint"
 import { PhantomData } from "marker"
 import random from "random"
 import {
-    Error, ErrorKind, Kem, MlKem768, MlKem1024, Result, SecretBytes,
-    Sha3_256, Sha3_512, Shake128, Shake256, SharedSecret,
-    constantTimeEquals, copyInto, sliceToVec, zeroize, zeroizeWords,
+    Error, ErrorKind, Kem, MlKem768, MlKem1024, SecretBytes, Sha3_256, Sha3_512, Shake128, Shake256,
+    SharedSecret, constantTimeEquals, copyInto, sliceToVec, zeroize, zeroizeWords,
 } from "crypto"
 
 const N: uint = 256
@@ -599,15 +598,15 @@ implement<P: MlKemParameters> PrivateKey<P> {
     }
 
     /// Loads a 64-byte `d || z` seed as a decapsulation key.
-    public func fromBytes(bytes: &[uint8]) -> Result<PrivateKey<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PrivateKey<P> {
         if bytes.len() != 64 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mlkem: private key seed must be 64 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mlkem: private key seed must be 64 bytes")
         }
         var seed: [uint8; 64] = [0; 64]
         copyInto(&mut seed, bytes)
         let key = PrivateKey<P>.fromSeed(&seed)
         zeroize(&mut seed)
-        Ok(key)
+        key
     }
 
     /// Exports the 64-byte `d || z` seed inside a zeroizing `SecretBytes`.
@@ -634,9 +633,9 @@ implement<P: MlKemParameters> PrivateKey<P> {
     /// Uses constant-time implicit rejection: a forged ciphertext of the right
     /// length yields a pseudorandom secret derived from `z || ciphertext`.
     /// Only a wrong ciphertext length returns an error.
-    public func decapsulate(&self, ciphertext: &[uint8]) -> Result<SharedSecret> {
+    public func decapsulate(&self, ciphertext: &[uint8]) raises Error -> SharedSecret {
         if ciphertext.len() != P.CIPHERTEXT_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid ciphertext length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid ciphertext length")
         }
         var m = pkeDecryptCore(P.K, P.DU, P.DV, self.s.asSlice(), ciphertext)
         var gHash = Sha3_512.new()
@@ -668,13 +667,13 @@ implement<P: MlKemParameters> PrivateKey<P> {
         }
         let secret = SharedSecret.fromSlice(&kOut)
         zeroize(&mut kOut)
-        Ok(secret)
+        secret
     }
 }
 
 implement<P: MlKemParameters> Debug for PrivateKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mlkem.PrivateKey<{}>(..)", P.NAME).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mlkem.PrivateKey<{}>(..)", P.NAME).asStr())?
     }
 }
 
@@ -693,9 +692,9 @@ implement<P: MlKemParameters> Drop for PrivateKey<P> {
 implement<P: MlKemParameters> PublicKey<P> {
     /// Parses an encapsulation key and performs the FIPS 203 section 7.2
     /// length and modulus check (every 12-bit coefficient must be `< 3329`).
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey<P> {
         if bytes.len() != P.PUBLIC_KEY_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid public key length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid public key length")
         }
         let k = P.K
         var t: Vec<Poly> = Vec.withCapacity(k)
@@ -703,7 +702,7 @@ implement<P: MlKemParameters> PublicKey<P> {
         while i < k {
             match polyByteDecode12(&bytes[i * ENCODING_SIZE_12..(i + 1) * ENCODING_SIZE_12]) {
                 Some(poly) => t.push(poly)
-                None => return Err(Error.new(ErrorKind.InvalidKey, "crypto/mlkem: non-canonical public key coefficient"))
+                None => raise Error.new(ErrorKind.InvalidKey, "crypto/mlkem: non-canonical public key coefficient")
             }
             i += 1
         }
@@ -725,7 +724,7 @@ implement<P: MlKemParameters> PublicKey<P> {
         var h: [uint8; 32] = [0; 32]
         copyInto(&mut h, hDigest.asBytes())
 
-        Ok(PublicKey { rho, h, t, a, params: PhantomData })
+        PublicKey { rho, h, t, a, params: PhantomData }
     }
 
     /// Encapsulates a fresh 32-byte shared secret from the OS random generator
@@ -779,17 +778,17 @@ implement<P: MlKemParameters> PartialEq for PublicKey<P> {
 implement<P: MlKemParameters> Eq for PublicKey<P> {}
 
 implement<P: MlKemParameters> Debug for PublicKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mlkem.PublicKey<{}>(h={})", P.NAME, hex.encode(&self.h)).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mlkem.PublicKey<{}>(h={})", P.NAME, hex.encode(&self.h)).asStr())?
     }
 }
 
 implement<P: MlKemParameters> Ciphertext<P> {
-    public func fromBytes(bytes: &[uint8]) -> Result<Ciphertext<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> Ciphertext<P> {
         if bytes.len() != P.CIPHERTEXT_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid ciphertext length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mlkem: invalid ciphertext length")
         }
-        Ok(Ciphertext { bytes: sliceToVec(bytes), params: PhantomData })
+        Ciphertext { bytes: sliceToVec(bytes), params: PhantomData }
     }
 
     public func asBytes(&self) -> &[uint8] {
@@ -816,8 +815,8 @@ implement<P: MlKemParameters> PartialEq for Ciphertext<P> {
 implement<P: MlKemParameters> Eq for Ciphertext<P> {}
 
 implement<P: MlKemParameters> Debug for Ciphertext<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mlkem.Ciphertext<{}>({} bytes)", P.NAME, self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mlkem.Ciphertext<{}>({} bytes)", P.NAME, self.bytes.len()).asStr())?
     }
 }
 
@@ -835,14 +834,14 @@ implement Kem for MlKem768 {
 
     func generate() -> PrivateKey<MlKem768> { PrivateKey<MlKem768>.generate() }
     func publicKey(key: &PrivateKey<MlKem768>) -> PublicKey<MlKem768> { key.publicKey() }
-    func publicKeyFromBytes(bytes: &[uint8]) -> Result<PublicKey<MlKem768>> { PublicKey<MlKem768>.fromBytes(bytes) }
+    func publicKeyFromBytes(bytes: &[uint8]) raises Error -> PublicKey<MlKem768> { PublicKey<MlKem768>.fromBytes(bytes)? }
     func publicKeyBytes(key: &PublicKey<MlKem768>) -> Vec<uint8> { key.toBytes() }
     func encapsulate(key: &PublicKey<MlKem768>) -> (SharedSecret, Vec<uint8>) {
         let (ss, ct) = key.encapsulate()
         (ss, ct.toBytes())
     }
-    func decapsulate(key: &PrivateKey<MlKem768>, ciphertext: &[uint8]) -> Result<SharedSecret> {
-        key.decapsulate(ciphertext)
+    func decapsulate(key: &PrivateKey<MlKem768>, ciphertext: &[uint8]) raises Error -> SharedSecret {
+        key.decapsulate(ciphertext)?
     }
 }
 
@@ -856,13 +855,13 @@ implement Kem for MlKem1024 {
 
     func generate() -> PrivateKey<MlKem1024> { PrivateKey<MlKem1024>.generate() }
     func publicKey(key: &PrivateKey<MlKem1024>) -> PublicKey<MlKem1024> { key.publicKey() }
-    func publicKeyFromBytes(bytes: &[uint8]) -> Result<PublicKey<MlKem1024>> { PublicKey<MlKem1024>.fromBytes(bytes) }
+    func publicKeyFromBytes(bytes: &[uint8]) raises Error -> PublicKey<MlKem1024> { PublicKey<MlKem1024>.fromBytes(bytes)? }
     func publicKeyBytes(key: &PublicKey<MlKem1024>) -> Vec<uint8> { key.toBytes() }
     func encapsulate(key: &PublicKey<MlKem1024>) -> (SharedSecret, Vec<uint8>) {
         let (ss, ct) = key.encapsulate()
         (ss, ct.toBytes())
     }
-    func decapsulate(key: &PrivateKey<MlKem1024>, ciphertext: &[uint8]) -> Result<SharedSecret> {
-        key.decapsulate(ciphertext)
+    func decapsulate(key: &PrivateKey<MlKem1024>, ciphertext: &[uint8]) raises Error -> SharedSecret {
+        key.decapsulate(ciphertext)?
     }
 }

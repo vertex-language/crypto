@@ -17,10 +17,10 @@ internal func hexValue(c: uint8) -> Option<uint8> {
 }
 
 /// Decodes hex into `out`, which must be exactly half as long as `text`.
-internal func decodeHexInto(text: &string, out: &mut [uint8]) -> Result<()> {
+internal func decodeHexInto(text: &string, out: &mut [uint8]) raises Error {
     let bytes = text.asBytes()
     if bytes.len() != out.len() * 2 {
-        return Err(Error.new(ErrorKind.InvalidLength, "crypto: hex has the wrong length"))
+        raise Error.new(ErrorKind.InvalidLength, "crypto: hex has the wrong length")
     }
     var i: uint = 0
     while i < out.len() {
@@ -28,9 +28,8 @@ internal func decodeHexInto(text: &string, out: &mut [uint8]) -> Result<()> {
         let low = hexValue(bytes[2 * i + 1])
         match (high, low) {
             (Some(h), Some(l)) => { out[i] = (h << 4) | l }
-            _ => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: invalid hex digit"))
+            _ => raise Error.new(ErrorKind.InvalidEncoding, "crypto: invalid hex digit")
         }
         i += 1
     }
-    Ok(())
 }

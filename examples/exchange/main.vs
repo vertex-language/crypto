@@ -9,7 +9,7 @@ import { Sha256, X25519MlKem768 } from "crypto"
 import x25519 from "crypto/x25519"
 import hybrid from "crypto/hybrid"
 
-func main() -> Result<(), crypto.Error> {
+func main() raises crypto.Error {
     let alice = x25519.PrivateKey.generate()
     let bob = x25519.PrivateKey.generate()
     let aliceSecret = alice.sharedSecret(&bob.publicKey())?
@@ -22,5 +22,4 @@ func main() -> Result<(), crypto.Error> {
     let (senderSecret, ciphertext) = receiver.publicKey().encapsulate()
     let receiverSecret = receiver.decapsulate(ciphertext.asSlice())?
     println("x25519mlkem768: {} byte ciphertext, same secret: {}", ciphertext.len(), senderSecret == receiverSecret)
-    Ok(())
 }

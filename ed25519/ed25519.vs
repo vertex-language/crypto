@@ -6,14 +6,13 @@
 package ed25519
 
 import hex from "encoding/hex"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import random from "random"
 import {
-    EdPoint, EdScalar, Error, ErrorKind, OID_ED25519, Result, SecretBytes,
-    SecretString, SecretVec, SignatureAlgorithm, Signer, Verifier,
-    copyInto, decodePkcs8Simple, decodeSpkiSimple, ed25519ExpandSeed,
-    ed25519SignExpanded, ed25519VerifyRaw, encodePkcs8Simple,
-    encodeSpkiSimple, pemDecode, pemEncode, zeroize, zeroizeWords,
+    EdPoint, EdScalar, Error, ErrorKind, OID_ED25519, SecretBytes, SecretString, SecretVec,
+    SignatureAlgorithm, Signer, Verifier, copyInto, decodePkcs8Simple, decodeSpkiSimple,
+    ed25519ExpandSeed, ed25519SignExpanded, ed25519VerifyRaw, encodePkcs8Simple, encodeSpkiSimple,
+    pemDecode, pemDecodeSecret, pemEncode, zeroize, zeroizeWords,
 } from "crypto"
 
 /// An Ed25519 private key (32-byte seed; zeroed on drop).
@@ -53,35 +52,30 @@ implement PrivateKey {
     }
 
     /// Loads a 32-byte seed as a private key.
-    public func fromBytes(bytes: &[uint8]) -> Result<PrivateKey> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PrivateKey {
         if bytes.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ed25519: private key seed must be 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ed25519: private key seed must be 32 bytes")
         }
         var seed: [uint8; 32] = [0; 32]
         copyInto(&mut seed, bytes)
         let key = PrivateKey.fromSeed(&seed)
         zeroize(&mut seed)
-        Ok(key)
+        key
     }
 
     /// Parses a PKCS #8 DER Ed25519 private key (RFC 8410).
-    public func fromDer(der: &[uint8]) -> Result<PrivateKey> {
-        var seedVec = decodePkcs8Simple(der, &OID_ED25519, 32)?
-        let res = PrivateKey.fromBytes(seedVec.asSlice())
-        zeroize(seedVec.asMutSlice())
-        res
+    public func fromDer(der: &[uint8]) raises Error -> PrivateKey {
+        let raw = SecretVec.new(decodePkcs8Simple(der, &OID_ED25519, 32)?)
+        PrivateKey.fromBytes(raw.exposeSecret())?
     }
 
     /// Parses a PKCS #8 `PRIVATE KEY` PEM Ed25519 private key.
-    public func fromPem(pem: &string) -> Result<PrivateKey> {
-        let (label, var der) = pemDecode(pem)?
-        let res = if label.asStr() == "PRIVATE KEY" {
-            PrivateKey.fromDer(der.asSlice())
-        } else {
-            Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ed25519: expected PRIVATE KEY PEM"))
+    public func fromPem(pem: &string) raises Error -> PrivateKey {
+        let (label, der) = pemDecodeSecret(pem)?
+        if label.asStr() != "PRIVATE KEY" {
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ed25519: expected PRIVATE KEY PEM")
         }
-        zeroize(der.asMutSlice())
-        res
+        PrivateKey.fromDer(der.exposeSecret())?
     }
 
     /// Exports the 32-byte seed inside a zeroizing `SecretBytes`.
@@ -124,17 +118,17 @@ implement Signer for PrivateKey {
         encodeSpkiSimple(&OID_ED25519, &self.pubBytes)
     }
 
-    func sign(&self, message: &[uint8]) -> Result<Vec<uint8>> {
+    func sign(&self, message: &[uint8]) raises Error -> Vec<uint8> {
         let sig = PrivateKey.sign(self, message)
         var out = Vec.withCapacity(64)
         out.extendFromSlice(&sig.bytes)
-        Ok(out)
+        out
     }
 }
 
 implement Debug for PrivateKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr("ed25519.PrivateKey(..)")
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr("ed25519.PrivateKey(..)")?
     }
 }
 
@@ -148,33 +142,33 @@ implement Drop for PrivateKey {
 
 implement PublicKey {
     /// Parses a 32-byte public key, rejecting wrong lengths and off-curve points.
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey {
         if bytes.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ed25519: public key must be 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ed25519: public key must be 32 bytes")
         }
         match EdPoint.fromBytes(bytes) {
-            None => Err(Error.new(ErrorKind.InvalidKey, "crypto/ed25519: invalid public key point"))
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ed25519: invalid public key point")
             Some(_) => {
                 var buf: [uint8; 32] = [0; 32]
                 copyInto(&mut buf, bytes)
-                Ok(PublicKey { bytes: buf })
+                PublicKey { bytes: buf }
             }
         }
     }
 
     /// Parses a SubjectPublicKeyInfo DER Ed25519 public key (RFC 8410).
-    public func fromDer(der: &[uint8]) -> Result<PublicKey> {
+    public func fromDer(der: &[uint8]) raises Error -> PublicKey {
         let raw = decodeSpkiSimple(der, &OID_ED25519, 32)?
-        PublicKey.fromBytes(raw.asSlice())
+        PublicKey.fromBytes(raw.asSlice())?
     }
 
     /// Parses a PEM `PUBLIC KEY`.
-    public func fromPem(pem: &string) -> Result<PublicKey> {
+    public func fromPem(pem: &string) raises Error -> PublicKey {
         let (label, der) = pemDecode(pem)?
         if label.asStr() != "PUBLIC KEY" {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/ed25519: expected PUBLIC KEY PEM"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/ed25519: expected PUBLIC KEY PEM")
         }
-        PublicKey.fromDer(der.asSlice())
+        PublicKey.fromDer(der.asSlice())?
     }
 
     /// The 32-byte encoded public key.
@@ -195,11 +189,9 @@ implement PublicKey {
 
     /// Verifies `signature` over `message` using ZIP 215 cofactored rules:
     /// `S < L` strictly, `A` and `R` on curve, and `[8]([S]B - [k]A - R) == O`.
-    public func verify(&self, message: &[uint8], signature: &Signature) -> Result<()> {
-        if ed25519VerifyRaw(&self.bytes, message, &signature.bytes) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+    public func verify(&self, message: &[uint8], signature: &Signature) raises Error {
+        if !ed25519VerifyRaw(&self.bytes, message, &signature.bytes) {
+            raise Error.verificationFailed()
         }
     }
 }
@@ -209,30 +201,31 @@ implement Verifier for PublicKey {
         SignatureAlgorithm.Ed25519
     }
 
-    func verify(&self, message: &[uint8], signature: &[uint8]) -> Result<()> {
-        let sig = match Signature.fromBytes(signature) {
-            Ok(s) => s
-            Err(_) => return Err(Error.verificationFailed())
+    func verify(&self, message: &[uint8], signature: &[uint8]) raises Error {
+        let sig = try {
+            Signature.fromBytes(signature)?
+        } except {
+            raise Error.verificationFailed()
         }
-        PublicKey.verify(self, message, &sig)
+        PublicKey.verify(self, message, &sig)?
     }
 }
 
 implement Debug for PublicKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("ed25519.PublicKey({})", hex.encode(&self.bytes)).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("ed25519.PublicKey({})", hex.encode(&self.bytes)).asStr())?
     }
 }
 
 implement Signature {
     /// Parses a 64-byte signature.
-    public func fromBytes(bytes: &[uint8]) -> Result<Signature> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> Signature {
         if bytes.len() != 64 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/ed25519: signature must be 64 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/ed25519: signature must be 64 bytes")
         }
         var buf: [uint8; 64] = [0; 64]
         copyInto(&mut buf, bytes)
-        Ok(Signature { bytes: buf })
+        Signature { bytes: buf }
     }
 
     /// The 64-byte signature bytes.
@@ -242,7 +235,7 @@ implement Signature {
 }
 
 implement Debug for Signature {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("ed25519.Signature({})", hex.encode(&self.bytes)).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("ed25519.Signature({})", hex.encode(&self.bytes)).asStr())?
     }
 }

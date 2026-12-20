@@ -3,7 +3,7 @@
 package insecure
 
 import { Digest, HashFunction, loadBe32, storeBe32, storeBe64, rotl32 } from "crypto"
-import { BlockingWriter, Writer, Result as IoResult } from "io"
+import { BlockingWriter, Writer, Error as IoError } from "io"
 
 const SHA1_IV: [uint32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
 
@@ -146,18 +146,18 @@ implement HashFunction for Sha1 {
 }
 
 implement BlockingWriter for Sha1 {
-    func writeBlocking(&mut self, buf: &[uint8]) -> IoResult<uint> {
+    func writeBlocking(&mut self, buf: &[uint8]) raises IoError -> uint {
         self.update(buf)
-        Ok(buf.len())
+        buf.len()
     }
-    func flushBlocking(&mut self) -> IoResult<()> { Ok(()) }
+    func flushBlocking(&mut self) raises IoError {}
 }
 
 implement Writer for Sha1 {
-    async func write(&mut self, buf: &[uint8]) -> IoResult<uint> {
+    async func write(&mut self, buf: &[uint8]) raises IoError -> uint {
         self.update(buf)
-        Ok(buf.len())
+        buf.len()
     }
-    async func flush(&mut self) -> IoResult<()> { Ok(()) }
-    async func close(&mut self) -> IoResult<()> { Ok(()) }
+    async func flush(&mut self) raises IoError {}
+    async func close(&mut self) raises IoError {}
 }

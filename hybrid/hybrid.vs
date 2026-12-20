@@ -8,11 +8,11 @@
 
 package hybrid
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { PhantomData } from "marker"
 import {
-    Error, ErrorKind, Kem, MlKem768, Result, SharedSecret, X25519MlKem768,
-    constantTimeEquals, x25519ScalarMult, zeroize,
+    Error, ErrorKind, Kem, MlKem768, SharedSecret, X25519MlKem768, constantTimeEquals,
+    x25519ScalarMult, zeroize,
 } from "crypto"
 import mlkem from "crypto/mlkem"
 import x25519 from "crypto/x25519"
@@ -79,9 +79,9 @@ implement<P: HybridParameters> PrivateKey<P> {
     /// Decapsulates a 1120-byte ciphertext into a 64-byte shared secret
     /// (`mlkem768_ss || x25519_ss`). Fails on wrong length or a low-order
     /// X25519 peer share.
-    public func decapsulate(&self, ciphertext: &[uint8]) -> Result<SharedSecret> {
+    public func decapsulate(&self, ciphertext: &[uint8]) raises Error -> SharedSecret {
         if ciphertext.len() != 1120 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/hybrid: X25519MLKEM768 ciphertext must be 1120 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/hybrid: X25519MLKEM768 ciphertext must be 1120 bytes")
         }
         let pqSs = self.pq.decapsulate(&ciphertext[0..1088])?
         let peerClassic = x25519.PublicKey.fromBytes(&ciphertext[1088..1120])?
@@ -90,22 +90,22 @@ implement<P: HybridParameters> PrivateKey<P> {
         var combined: Vec<uint8> = Vec.withCapacity(64)
         combined.extendFromSlice(pqSs.exposeSecret())
         combined.extendFromSlice(classicSs.exposeSecret())
-        Ok(SharedSecret.fromVec(combined))
+        SharedSecret.fromVec(combined)
     }
 }
 
 implement<P: HybridParameters> Debug for PrivateKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("hybrid.PrivateKey<{}>(..)", P.NAME).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("hybrid.PrivateKey<{}>(..)", P.NAME).asStr())?
     }
 }
 
 implement<P: HybridParameters> PublicKey<P> {
     /// Parses a 1216-byte `X25519MLKEM768` public key, checking both the
     /// ML-KEM-768 modulus condition and rejecting low-order X25519 keys.
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey<P> {
         if bytes.len() != 1216 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/hybrid: X25519MLKEM768 public key must be 1216 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/hybrid: X25519MLKEM768 public key must be 1216 bytes")
         }
         let pq = mlkem.PublicKey<MlKem768>.fromBytes(&bytes[0..1184])?
         let classic = x25519.PublicKey.fromBytes(&bytes[1184..1216])?
@@ -116,9 +116,9 @@ implement<P: HybridParameters> PublicKey<P> {
         let isLowOrder = constantTimeEquals(&check, &zeros)
         zeroize(&mut check)
         if isLowOrder {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/hybrid: low-order X25519 public key"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/hybrid: low-order X25519 public key")
         }
-        Ok(PublicKey { pq, classic, params: PhantomData })
+        PublicKey { pq, classic, params: PhantomData }
     }
 
     /// Encodes as 1216 bytes: `mlkem768_ek (1184) || x25519_pub (32)`.
@@ -163,8 +163,8 @@ implement<P: HybridParameters> PartialEq for PublicKey<P> {
 implement<P: HybridParameters> Eq for PublicKey<P> {}
 
 implement<P: HybridParameters> Debug for PublicKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("hybrid.PublicKey<{}>({} bytes)", P.NAME, P.PUBLIC_KEY_LENGTH).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("hybrid.PublicKey<{}>({} bytes)", P.NAME, P.PUBLIC_KEY_LENGTH).asStr())?
     }
 }
 
@@ -178,10 +178,10 @@ implement Kem for X25519MlKem768 {
 
     func generate() -> PrivateKey<X25519MlKem768> { PrivateKey<X25519MlKem768>.generate() }
     func publicKey(key: &PrivateKey<X25519MlKem768>) -> PublicKey<X25519MlKem768> { key.publicKey() }
-    func publicKeyFromBytes(bytes: &[uint8]) -> Result<PublicKey<X25519MlKem768>> { PublicKey<X25519MlKem768>.fromBytes(bytes) }
+    func publicKeyFromBytes(bytes: &[uint8]) raises Error -> PublicKey<X25519MlKem768> { PublicKey<X25519MlKem768>.fromBytes(bytes)? }
     func publicKeyBytes(key: &PublicKey<X25519MlKem768>) -> Vec<uint8> { key.toBytes() }
     func encapsulate(key: &PublicKey<X25519MlKem768>) -> (SharedSecret, Vec<uint8>) { key.encapsulate() }
-    func decapsulate(key: &PrivateKey<X25519MlKem768>, ciphertext: &[uint8]) -> Result<SharedSecret> {
-        key.decapsulate(ciphertext)
+    func decapsulate(key: &PrivateKey<X25519MlKem768>, ciphertext: &[uint8]) raises Error -> SharedSecret {
+        key.decapsulate(ciphertext)?
     }
 }

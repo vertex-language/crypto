@@ -3,7 +3,7 @@
 
 package crypto
 
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 
 /// A signature scheme, with its hash where it has one. The names follow
 /// TLS 1.3's `SignatureScheme` list.
@@ -67,7 +67,7 @@ implement SignatureAlgorithm {
 }
 
 implement Display for SignatureAlgorithm {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         f.writeStr(match self {
             SignatureAlgorithm.Ed25519 => "ed25519"
             SignatureAlgorithm.EcdsaP256Sha256 => "ecdsa_secp256r1_sha256"
@@ -79,21 +79,21 @@ implement Display for SignatureAlgorithm {
             SignatureAlgorithm.RsaPssSha256 => "rsa_pss_rsae_sha256"
             SignatureAlgorithm.RsaPssSha384 => "rsa_pss_rsae_sha384"
             SignatureAlgorithm.RsaPssSha512 => "rsa_pss_rsae_sha512"
-        })
+        })?
     }
 }
 
 /// Something that signs: an Ed25519, ECDSA or RSA private key, or later a
 /// hardware key. `tls` holds a server's key as `Box<dyn Signer>`.
 ///
-/// `sign` returns a `Result` because a hardware key can fail.
+/// `sign` raises an error because a hardware key can fail.
 public trait Signer: Send + Sync {
     /// The scheme this key signs with.
     func algorithm(&self) -> SignatureAlgorithm
     /// The public key as SubjectPublicKeyInfo DER.
     func publicKeyDer(&self) -> Vec<uint8>
     /// Signs `message` (the scheme hashes it).
-    func sign(&self, message: &[uint8]) -> Result<Vec<uint8>>
+    func sign(&self, message: &[uint8]) raises Error -> Vec<uint8>
 }
 
 /// Something that checks signatures: a public key with its scheme fixed.
@@ -102,5 +102,5 @@ public trait Verifier: Send + Sync {
     func algorithm(&self) -> SignatureAlgorithm
     /// Checks `signature` over `message`. Any failure is
     /// `VerificationFailed`, with no reason given.
-    func verify(&self, message: &[uint8], signature: &[uint8]) -> Result<()>
+    func verify(&self, message: &[uint8], signature: &[uint8]) raises Error
 }

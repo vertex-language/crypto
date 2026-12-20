@@ -4,8 +4,7 @@ package password
 
 import { PhantomData } from "marker"
 import {
-    Error, ErrorKind, HashFunction, Hmac, Result, SymmetricKey,
-    copyInto, storeBe32, zeroize,
+    Error, ErrorKind, HashFunction, Hmac, SecretVec, SymmetricKey, copyInto, storeBe32, zeroize,
 } from "crypto"
 
 /// PBKDF2-HMAC parameterized by hash function `H` (e.g. `Pbkdf2<Sha256>`).
@@ -20,12 +19,12 @@ implement<H: HashFunction> Pbkdf2<H> {
         salt: &[uint8],
         iterations: uint32,
         out: &mut [uint8],
-    ) -> Result<()> {
+    ) raises Error {
         if iterations == 0 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/password: PBKDF2 iterations must be >= 1"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/password: PBKDF2 iterations must be >= 1")
         }
         if out.len() == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/password: empty output buffer"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/password: empty output buffer")
         }
         let hLen = H.OUTPUT_LENGTH
         let blocks = (out.len() + hLen - 1) / hLen
@@ -63,7 +62,6 @@ implement<H: HashFunction> Pbkdf2<H> {
         }
         zeroize(u.asMutSlice())
         zeroize(t.asMutSlice())
-        Ok(())
     }
 
     /// Derives a `length`-byte `SymmetricKey`.
@@ -72,14 +70,12 @@ implement<H: HashFunction> Pbkdf2<H> {
         salt: &[uint8],
         iterations: uint32,
         length: uint,
-    ) -> Result<SymmetricKey> {
+    ) raises Error -> SymmetricKey {
         if length == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/password: empty output length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/password: empty output length")
         }
         var buf: Vec<uint8> = vec[0; length]
         Pbkdf2<H>.deriveInto(password, salt, iterations, buf.asMutSlice())?
-        let key = SymmetricKey.fromBytes(buf.asSlice())
-        zeroize(buf.asMutSlice())
-        key
+        SymmetricKey.fromBytes(SecretVec.new(buf).exposeSecret())?
     }
 }

@@ -37,14 +37,14 @@ public trait Kem {
     /// The public key that goes with `key`.
     func publicKey(key: &Self.PrivateKey) -> Self.PublicKey
     /// Parses and checks an encoded public key.
-    func publicKeyFromBytes(bytes: &[uint8]) -> Result<Self.PublicKey>
+    func publicKeyFromBytes(bytes: &[uint8]) raises Error -> Self.PublicKey
     /// Encodes a public key.
     func publicKeyBytes(key: &Self.PublicKey) -> Vec<uint8>
     /// A fresh shared secret and the ciphertext that carries it to `key`'s
     /// owner.
     func encapsulate(key: &Self.PublicKey) -> (SharedSecret, Vec<uint8>)
     /// Recovers the shared secret from a ciphertext.
-    func decapsulate(key: &Self.PrivateKey, ciphertext: &[uint8]) -> Result<SharedSecret>
+    func decapsulate(key: &Self.PrivateKey, ciphertext: &[uint8]) raises Error -> SharedSecret
 }
 
 /// ML-KEM-768 (FIPS 203), security category 3. Keys live in `crypto/mlkem`.

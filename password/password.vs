@@ -7,7 +7,7 @@ package password
 import base64 from "encoding/base64"
 import task from "task"
 import {
-    Error, ErrorKind, Result, constantTimeEquals, sliceToVec, zeroize,
+    Error, ErrorKind, constantTimeEquals, sliceToVec, zeroize,
 } from "crypto"
 
 /// Hashes `password` with Argon2id (OWASP parameters: 19 MiB, 2 iterations,
@@ -30,20 +30,20 @@ public async func hash(password: &[uint8]) -> string {
 /// Verifies `password` against an encoded Argon2id PHC string (`$argon2id$...`),
 /// scrypt PHC string (`$scrypt$...`), or bcrypt hash (`$2a$` / `$2b$` / `$2y$`).
 /// Returns `VerificationFailed` on mismatch or malformed hash.
-public func verifyBlocking(password: &[uint8], encoded: &string) -> Result<()> {
+public func verifyBlocking(password: &[uint8], encoded: &string) raises Error {
     if encoded.startsWith("$argon2id$") {
-        verifyArgon2idPhc(password, encoded)
+        verifyArgon2idPhc(password, encoded)?
     } else if encoded.startsWith("$scrypt$") {
-        verifyScryptPhc(password, encoded)
+        verifyScryptPhc(password, encoded)?
     } else if encoded.startsWith("$2a$") || encoded.startsWith("$2b$") || encoded.startsWith("$2y$") {
-        verifyBcrypt(password, encoded)
+        verifyBcrypt(password, encoded)?
     } else {
-        Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
 }
 
 /// Async version of `verifyBlocking`, offloaded onto the blocking thread pool.
-public async func verify(password: &[uint8], encoded: &string) -> Result<()> {
+public async func verify(password: &[uint8], encoded: &string) raises Error {
     let pwCopy = sliceToVec(password)
     let encCopy = encoded.toString()
     task.spawnBlocking(func() {
@@ -51,7 +51,7 @@ public async func verify(password: &[uint8], encoded: &string) -> Result<()> {
         let res = verifyBlocking(owned.asSlice(), encCopy.asStr())
         zeroize(owned.asMutSlice())
         res
-    }).await
+    }).await?
 }
 
 /// Returns `true` if `encoded` is not an Argon2id v19 hash with at least
@@ -104,10 +104,7 @@ func decodeBase64NoPad(s: &string) -> Option<Vec<uint8>> {
     while (padded.len() % 4) != 0 {
         padded.push('=')
     }
-    match base64.decode(padded.asStr()) {
-        Ok(v) => Some(v)
-        Err(_) => None
-    }
+    base64.decode(padded.asStr()).ok()
 }
 
 func parseArgon2idHeader(encoded: &string) -> Option<(uint32, uint32, uint32)> {
@@ -145,40 +142,39 @@ func parseArgon2idHeader(encoded: &string) -> Option<(uint32, uint32, uint32)> {
     }
 }
 
-func verifyArgon2idPhc(password: &[uint8], encoded: &string) -> Result<()> {
+func verifyArgon2idPhc(password: &[uint8], encoded: &string) raises Error {
     let (m, t, p) = match parseArgon2idHeader(encoded) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
     let parts = splitDollar(encoded)
     let salt = match decodeBase64NoPad(parts[4].asStr()) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
     let expected = match decodeBase64NoPad(parts[5].asStr()) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
     if expected.len() < 4 {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     let cfg = Argon2id.owasp().withMemory(m).withIterations(t).withParallelism(p).withOutputLength(expected.len())
-    let computed = match cfg.deriveRaw(password, salt.asSlice()) {
-        Ok(v) => v
-        Err(_) => return Err(Error.verificationFailed())
+    let computed = try {
+        cfg.deriveRaw(password, salt.asSlice())?
+    } except {
+        raise Error.verificationFailed()
     }
-    if constantTimeEquals(computed.asSlice(), expected.asSlice()) {
-        Ok(())
-    } else {
-        Err(Error.verificationFailed())
+    if !constantTimeEquals(computed.asSlice(), expected.asSlice()) {
+        raise Error.verificationFailed()
     }
 }
 
 /// Verifies PHC scrypt strings of the form `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`.
-func verifyScryptPhc(password: &[uint8], encoded: &string) -> Result<()> {
+func verifyScryptPhc(password: &[uint8], encoded: &string) raises Error {
     let parts = splitDollar(encoded)
     if parts.len() != 5 || parts[0].asStr() != "" || parts[1].asStr() != "scrypt" {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     var ln: Option<uint32> = None
     var r: Option<uint32> = None
@@ -197,7 +193,7 @@ func verifyScryptPhc(password: &[uint8], encoded: &string) -> Result<()> {
             } else if kv.startsWith("p=") {
                 p = parseU32(&kv[2..kv.len()])
             } else {
-                return Err(Error.verificationFailed())
+                raise Error.verificationFailed()
             }
             start = i + 1
         }
@@ -205,30 +201,30 @@ func verifyScryptPhc(password: &[uint8], encoded: &string) -> Result<()> {
     }
     let (lnv, rv, pv) = match (ln, r, p) {
         (Some(a), Some(b), Some(c)) => (a, b, c)
-        _ => return Err(Error.verificationFailed())
+        _ => raise Error.verificationFailed()
     }
     if lnv > 22 {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     let salt = match decodeBase64NoPad(parts[3].asStr()) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
     let expected = match decodeBase64NoPad(parts[4].asStr()) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
-    let scrypt = match Scrypt.new(lnv as uint8, rv, pv) {
-        Ok(s) => s
-        Err(_) => return Err(Error.verificationFailed())
+    let scrypt = try {
+        Scrypt.new(lnv as uint8, rv, pv)?
+    } except {
+        raise Error.verificationFailed()
     }
-    let computed = match scrypt.deriveRaw(password, salt.asSlice(), expected.len()) {
-        Ok(v) => v
-        Err(_) => return Err(Error.verificationFailed())
+    let computed = try {
+        scrypt.deriveRaw(password, salt.asSlice(), expected.len())?
+    } except {
+        raise Error.verificationFailed()
     }
-    if constantTimeEquals(computed.asSlice(), expected.asSlice()) {
-        Ok(())
-    } else {
-        Err(Error.verificationFailed())
+    if !constantTimeEquals(computed.asSlice(), expected.asSlice()) {
+        raise Error.verificationFailed()
     }
 }

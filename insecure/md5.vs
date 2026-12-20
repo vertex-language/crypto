@@ -3,7 +3,7 @@
 package insecure
 
 import { Digest, HashFunction, loadLe32, storeLe32, storeLe64, rotl32 } from "crypto"
-import { BlockingWriter, Writer, Result as IoResult } from "io"
+import { BlockingWriter, Writer, Error as IoError } from "io"
 
 const MD5_IV: [uint32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
 
@@ -156,18 +156,18 @@ implement HashFunction for Md5 {
 }
 
 implement BlockingWriter for Md5 {
-    func writeBlocking(&mut self, buf: &[uint8]) -> IoResult<uint> {
+    func writeBlocking(&mut self, buf: &[uint8]) raises IoError -> uint {
         self.update(buf)
-        Ok(buf.len())
+        buf.len()
     }
-    func flushBlocking(&mut self) -> IoResult<()> { Ok(()) }
+    func flushBlocking(&mut self) raises IoError {}
 }
 
 implement Writer for Md5 {
-    async func write(&mut self, buf: &[uint8]) -> IoResult<uint> {
+    async func write(&mut self, buf: &[uint8]) raises IoError -> uint {
         self.update(buf)
-        Ok(buf.len())
+        buf.len()
     }
-    async func flush(&mut self) -> IoResult<()> { Ok(()) }
-    async func close(&mut self) -> IoResult<()> { Ok(()) }
+    async func flush(&mut self) raises IoError {}
+    async func close(&mut self) raises IoError {}
 }

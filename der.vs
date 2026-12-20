@@ -121,13 +121,13 @@ implement<a> DerReader<a> {
         }
     }
 
-    internal func readTlv(&mut self, expectedTag: uint8) -> Result<&a [uint8]> {
+    internal func readTlv(&mut self, expectedTag: uint8) raises Error -> &a [uint8] {
         if self.pos >= self.data.len() || self.data[self.pos] != expectedTag {
-            return Err(derErr())
+            raise derErr()
         }
         self.pos += 1
         if self.pos >= self.data.len() {
-            return Err(derErr())
+            raise derErr()
         }
         let first = self.data[self.pos]
         self.pos += 1
@@ -137,7 +137,7 @@ implement<a> DerReader<a> {
         } else {
             let n = (first & 0x7f) as uint
             if n == 0 || n > 3 || self.pos + n > self.data.len() {
-                return Err(derErr())
+                raise derErr()
             }
             var i: uint = 0
             while i < n {
@@ -147,66 +147,65 @@ implement<a> DerReader<a> {
             self.pos += n
             // Enforce minimal length encoding.
             if len < 128 || (n == 2 && len < 256) || (n == 3 && len < 65536) {
-                return Err(derErr())
+                raise derErr()
             }
         }
         if self.pos + len > self.data.len() {
-            return Err(derErr())
+            raise derErr()
         }
         let slice = &self.data[self.pos..self.pos + len]
         self.pos += len
-        Ok(slice)
+        slice
     }
 
-    internal func readSequence(&mut self) -> Result<DerReader<a>> {
+    internal func readSequence(&mut self) raises Error -> DerReader<a> {
         let body = self.readTlv(0x30)?
-        Ok(DerReader.new(body))
+        DerReader.new(body)
     }
 
-    internal func readOctetString(&mut self) -> Result<&a [uint8]> {
-        self.readTlv(0x04)
+    internal func readOctetString(&mut self) raises Error -> &a [uint8] {
+        self.readTlv(0x04)?
     }
 
-    internal func readBitString(&mut self) -> Result<&a [uint8]> {
+    internal func readBitString(&mut self) raises Error -> &a [uint8] {
         let body = self.readTlv(0x03)?
         if body.len() == 0 || body[0] != 0x00 {
-            return Err(derErr())
+            raise derErr()
         }
-        Ok(&body[1..body.len()])
+        &body[1..body.len()]
     }
 
-    internal func readOid(&mut self) -> Result<&a [uint8]> {
-        self.readTlv(0x06)
+    internal func readOid(&mut self) raises Error -> &a [uint8] {
+        self.readTlv(0x06)?
     }
 
-    internal func readNull(&mut self) -> Result<()> {
+    internal func readNull(&mut self) raises Error {
         let body = self.readTlv(0x05)?
         if body.len() != 0 {
-            return Err(derErr())
+            raise derErr()
         }
-        Ok(())
     }
 
     /// Reads a non-negative DER INTEGER as stripped big-endian magnitude bytes.
-    internal func readNonNegativeInt(&mut self) -> Result<&a [uint8]> {
+    internal func readNonNegativeInt(&mut self) raises Error -> &a [uint8] {
         let raw = self.readTlv(0x02)?
         if raw.len() == 0 || (raw[0] & 0x80) != 0 {
-            return Err(derErr())
+            raise derErr()
         }
         if raw.len() > 1 && raw[0] == 0x00 && (raw[1] & 0x80) == 0 {
-            return Err(derErr())
+            raise derErr()
         }
         if raw.len() > 1 && raw[0] == 0x00 {
-            Ok(&raw[1..raw.len()])
+            &raw[1..raw.len()]
         } else {
-            Ok(raw)
+            raw
         }
     }
 
-    internal func readSmallUint(&mut self) -> Result<uint64> {
+    internal func readSmallUint(&mut self) raises Error -> uint64 {
         let bytes = self.readNonNegativeInt()?
         if bytes.len() > 8 {
-            return Err(derErr())
+            raise derErr()
         }
         var v: uint64 = 0
         var i: uint = 0
@@ -214,52 +213,50 @@ implement<a> DerReader<a> {
             v = (v << 8) | (bytes[i] as uint64)
             i += 1
         }
-        Ok(v)
+        v
     }
 
-    internal func expectEnd(&self) -> Result<()> {
+    internal func expectEnd(&self) raises Error {
         if self.pos != self.data.len() {
-            Err(derErr())
-        } else {
-            Ok(())
+            raise derErr()
         }
     }
 
     /// Reads the next element whatever its tag, returning the tag and body.
-    internal func readAny(&mut self) -> Result<(uint8, &a [uint8])> {
+    internal func readAny(&mut self) raises Error -> (uint8, &a [uint8]) {
         match self.peekTag() {
             Some(tag) => {
                 let body = self.readTlv(tag)?
-                Ok((tag, body))
+                (tag, body)
             }
-            None => Err(derErr())
+            None => raise derErr()
         }
     }
 
     /// Reads an element with `expectedTag`, returning its whole encoding
     /// (tag and length included), as a signature covers.
-    internal func readRawTlv(&mut self, expectedTag: uint8) -> Result<&a [uint8]> {
+    internal func readRawTlv(&mut self, expectedTag: uint8) raises Error -> &a [uint8] {
         let start = self.pos
         let _ = self.readTlv(expectedTag)?
-        Ok(&self.data[start..self.pos])
+        &self.data[start..self.pos]
     }
 
     /// Reads an element with `tag` if it's next, else `None`.
-    internal func readOptional(&mut self, tag: uint8) -> Result<Option<&a [uint8]>> {
+    internal func readOptional(&mut self, tag: uint8) raises Error -> Option<&a [uint8]> {
         if self.peekTag() == Some(tag) {
-            Ok(Some(self.readTlv(tag)?))
+            Some(self.readTlv(tag)?)
         } else {
-            Ok(None)
+            None
         }
     }
 
     /// Reads a DER BOOLEAN.
-    internal func readBool(&mut self) -> Result<bool> {
+    internal func readBool(&mut self) raises Error -> bool {
         let body = self.readTlv(0x01)?
         if body.len() != 1 || (body[0] != 0 && body[0] != 0xff) {
-            return Err(derErr())
+            raise derErr()
         }
-        Ok(body[0] == 0xff)
+        body[0] == 0xff
     }
 }
 
@@ -284,7 +281,7 @@ internal func pemEncode(label: &string, der: &[uint8]) -> string {
 }
 
 /// Decodes the first PEM block in `text`, returning `(label, derBytes)`.
-internal func pemDecode(text: &string) -> Result<(string, Vec<uint8>)> {
+internal func pemDecode(text: &string) raises Error -> (string, Vec<uint8>) {
     let beginPrefix = "-----BEGIN "
     let endPrefix = "-----END "
     let suffix = "-----"
@@ -337,14 +334,21 @@ internal func pemDecode(text: &string) -> Result<(string, Vec<uint8>)> {
     }
 
     if !finished {
-        return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: invalid PEM block"))
+        raise Error.new(ErrorKind.InvalidEncoding, "crypto: invalid PEM block")
     }
     let label = foundLabel.unwrap()
-    let der = match base64.decode(bodyB64.asStr()) {
-        Ok(d) => d
-        Err(_) => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: invalid PEM base64"))
+    let der = try {
+        base64.decode(bodyB64.asStr())?
+    } except {
+        raise Error.new(ErrorKind.InvalidEncoding, "crypto: invalid PEM base64")
     }
-    Ok((label, der))
+    (label, der)
+}
+
+/// `pemDecode` for private keys: the DER is zeroed when it drops.
+internal func pemDecodeSecret(text: &string) raises Error -> (string, SecretVec) {
+    let (label, der) = pemDecode(text)?
+    (label, SecretVec.new(der))
 }
 
 // ============================================================================
@@ -362,18 +366,18 @@ internal func encodePkcs8Simple(oid: &[uint8], innerOctets: &[uint8]) -> Vec<uin
     derSequence(seqBody.asSlice())
 }
 
-internal func decodePkcs8Simple(der: &[uint8], expectedOid: &[uint8], expectedLen: uint) -> Result<Vec<uint8>> {
+internal func decodePkcs8Simple(der: &[uint8], expectedOid: &[uint8], expectedLen: uint) raises Error -> Vec<uint8> {
     var top = DerReader.new(der)
     var seq = top.readSequence()?
     top.expectEnd()?
     let version = seq.readSmallUint()?
     if version != 0 && version != 1 {
-        return Err(derErr())
+        raise derErr()
     }
     var alg = seq.readSequence()?
     let oid = alg.readOid()?
     if oid != expectedOid {
-        return Err(Error.new(ErrorKind.InvalidKey, "crypto: PKCS#8 OID mismatch"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto: PKCS#8 OID mismatch")
     }
     alg.expectEnd()?
     let outerOctets = seq.readOctetString()?
@@ -381,9 +385,9 @@ internal func decodePkcs8Simple(der: &[uint8], expectedOid: &[uint8], expectedLe
     let keyBytes = inner.readOctetString()?
     inner.expectEnd()?
     if keyBytes.len() != expectedLen {
-        return Err(Error.new(ErrorKind.InvalidLength, "crypto: invalid key length in PKCS#8"))
+        raise Error.new(ErrorKind.InvalidLength, "crypto: invalid key length in PKCS#8")
     }
-    Ok(sliceToVec(keyBytes))
+    sliceToVec(keyBytes)
 }
 
 internal func encodeSpkiSimple(oid: &[uint8], keyBytes: &[uint8]) -> Vec<uint8> {
@@ -393,22 +397,22 @@ internal func encodeSpkiSimple(oid: &[uint8], keyBytes: &[uint8]) -> Vec<uint8> 
     derSequence(body.asSlice())
 }
 
-internal func decodeSpkiSimple(der: &[uint8], expectedOid: &[uint8], expectedLen: uint) -> Result<Vec<uint8>> {
+internal func decodeSpkiSimple(der: &[uint8], expectedOid: &[uint8], expectedLen: uint) raises Error -> Vec<uint8> {
     var top = DerReader.new(der)
     var seq = top.readSequence()?
     top.expectEnd()?
     var alg = seq.readSequence()?
     let oid = alg.readOid()?
     if oid != expectedOid {
-        return Err(Error.new(ErrorKind.InvalidKey, "crypto: SPKI OID mismatch"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto: SPKI OID mismatch")
     }
     alg.expectEnd()?
     let bits = seq.readBitString()?
     seq.expectEnd()?
     if bits.len() != expectedLen {
-        return Err(Error.new(ErrorKind.InvalidLength, "crypto: invalid key length in SPKI"))
+        raise Error.new(ErrorKind.InvalidLength, "crypto: invalid key length in SPKI")
     }
-    Ok(sliceToVec(bits))
+    sliceToVec(bits)
 }
 
 internal func derCurveOidForFieldSize(fieldSize: uint) -> Vec<uint8> {
@@ -454,7 +458,7 @@ internal func encodeEcPkcs8(fieldSize: uint, scalar: &[uint8], pubUncompressed: 
 
 /// Parses an EC private key from either PKCS #8 DER or legacy SEC 1 (`EC PRIVATE KEY`) DER.
 /// Returns `(fieldSize, paddedScalar)`.
-internal func decodeEcPrivateDer(der: &[uint8], expectedFieldSize: Option<uint>) -> Result<(uint, Vec<uint8>)> {
+internal func decodeEcPrivateDer(der: &[uint8], expectedFieldSize: Option<uint>) raises Error -> (uint, Vec<uint8>) {
     var top = DerReader.new(der)
     var seq = top.readSequence()?
     top.expectEnd()?
@@ -465,25 +469,25 @@ internal func decodeEcPrivateDer(der: &[uint8], expectedFieldSize: Option<uint>)
         var alg = seq.readSequence()?
         let algOid = alg.readOid()?
         if !constantTimeEquals(algOid, &OID_EC_PUBLIC_KEY) {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto: not an EC PKCS#8 key"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto: not an EC PKCS#8 key")
         }
         let curveOid = alg.readOid()?
         alg.expectEnd()?
         let fs = match fieldSizeForCurveOid(curveOid) {
             Some(s) => s
-            None => return Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID"))
+            None => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID")
         }
         match expectedFieldSize {
             Some(exp) => {
                 if fs != exp {
-                    return Err(Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch"))
+                    raise Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch")
                 }
             }
             None => {}
         }
         let innerBytes = seq.readOctetString()?
         let scalar = parseSec1EcBody(innerBytes, fs)?
-        Ok((fs, scalar))
+        (fs, scalar)
     } else if version == 1 {
         // Legacy SEC 1 ECPrivateKey: SEQUENCE { version(1), privateKey OCTET STRING, [0] curve OID optional, [1] pubkey optional }
         let rawScalar = seq.readOctetString()?
@@ -496,12 +500,12 @@ internal func decodeEcPrivateDer(der: &[uint8], expectedFieldSize: Option<uint>)
                 pr.expectEnd()?
                 let fs = match fieldSizeForCurveOid(oid) {
                     Some(s) => s
-                    None => return Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID"))
+                    None => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID")
                 }
                 match expectedFieldSize {
                     Some(exp) => {
                         if fs != exp {
-                            return Err(Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch"))
+                            raise Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch")
                         }
                     }
                     None => {}
@@ -512,67 +516,67 @@ internal func decodeEcPrivateDer(der: &[uint8], expectedFieldSize: Option<uint>)
         }
         let fs = match detectedFs {
             Some(s) => s
-            None => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: EC private key missing curve OID"))
+            None => raise Error.new(ErrorKind.InvalidEncoding, "crypto: EC private key missing curve OID")
         }
         if rawScalar.len() == 0 || rawScalar.len() > fs {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: invalid EC private scalar length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: invalid EC private scalar length")
         }
         var padded: Vec<uint8> = vec[0; fs]
         copyInto(&mut padded[fs - rawScalar.len()..fs], rawScalar)
         if !nistValidateScalar(fs, padded.asSlice()) {
             zeroize(padded.asMutSlice())
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto: EC private scalar out of range"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto: EC private scalar out of range")
         }
-        Ok((fs, padded))
+        (fs, padded)
     } else {
-        Err(derErr())
+        raise derErr()
     }
 }
 
-func parseSec1EcBody(innerDer: &[uint8], fs: uint) -> Result<Vec<uint8>> {
+func parseSec1EcBody(innerDer: &[uint8], fs: uint) raises Error -> Vec<uint8> {
     var top = DerReader.new(innerDer)
     var seq = top.readSequence()?
     top.expectEnd()?
     let v = seq.readSmallUint()?
     if v != 1 {
-        return Err(derErr())
+        raise derErr()
     }
     let rawScalar = seq.readOctetString()?
     if rawScalar.len() == 0 || rawScalar.len() > fs {
-        return Err(Error.new(ErrorKind.InvalidLength, "crypto: invalid EC private scalar length"))
+        raise Error.new(ErrorKind.InvalidLength, "crypto: invalid EC private scalar length")
     }
     var padded: Vec<uint8> = vec[0; fs]
     copyInto(&mut padded[fs - rawScalar.len()..fs], rawScalar)
     if !nistValidateScalar(fs, padded.asSlice()) {
         zeroize(padded.asMutSlice())
-        return Err(Error.new(ErrorKind.InvalidKey, "crypto: EC private scalar out of range"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto: EC private scalar out of range")
     }
-    Ok(padded)
+    padded
 }
 
-internal func decodeEcSpki(der: &[uint8], expectedFieldSize: uint) -> Result<Vec<uint8>> {
+internal func decodeEcSpki(der: &[uint8], expectedFieldSize: uint) raises Error -> Vec<uint8> {
     var top = DerReader.new(der)
     var seq = top.readSequence()?
     top.expectEnd()?
     var alg = seq.readSequence()?
     let algOid = alg.readOid()?
     if !constantTimeEquals(algOid, &OID_EC_PUBLIC_KEY) {
-        return Err(Error.new(ErrorKind.InvalidKey, "crypto: not an EC SPKI key"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto: not an EC SPKI key")
     }
     let curveOid = alg.readOid()?
     alg.expectEnd()?
     match fieldSizeForCurveOid(curveOid) {
         Some(fs) => {
             if fs != expectedFieldSize {
-                return Err(Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch"))
+                raise Error.new(ErrorKind.InvalidKey, "crypto: EC curve mismatch")
             }
         }
-        None => return Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID"))
+        None => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve OID")
     }
     let point = seq.readBitString()?
     seq.expectEnd()?
     if !nistValidatePoint(expectedFieldSize, point) {
-        return Err(Error.new(ErrorKind.InvalidKey, "crypto: invalid EC public key point"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto: invalid EC public key point")
     }
-    Ok(sliceToVec(point))
+    sliceToVec(point)
 }

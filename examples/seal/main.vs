@@ -8,7 +8,7 @@ import { Aes256Gcm, SymmetricKey, sealBox, unbox } from "crypto"
 import "crypto"
 import "random"
 
-func main() -> Result<(), crypto.Error> {
+func main() raises crypto.Error {
     let key = SymmetricKey.generate(32)?
 
     let sealed = sealBox(&key, b"top secret payload")?
@@ -28,5 +28,4 @@ func main() -> Result<(), crypto.Error> {
         Ok(_) => println("tampered ciphertext opened (unexpected)")
         Err(e) => println("tampered ciphertext: {e}")
     }
-    Ok(())
 }

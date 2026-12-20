@@ -4,7 +4,7 @@
 
 package crypto
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import random from "random"
 
 /// A private signing key parsed without knowing the algorithm ahead of time.
@@ -38,31 +38,30 @@ enum AnyKeyKind {
 implement AnyPrivateKey {
     /// Parses a signing private key from PEM (`PRIVATE KEY`, `EC PRIVATE KEY`,
     /// or `RSA PRIVATE KEY`).
-    public func fromPem(pem: &string) -> Result<AnyPrivateKey> {
-        let (label, var der) = pemDecode(pem)?
-        let res = if label.asStr() == "PRIVATE KEY" {
-            AnyPrivateKey.fromDer(der.asSlice())
-        } else if label.asStr() == "RSA PRIVATE KEY" {
-            let core = RsaPrivateCore.fromPkcs1Der(der.asSlice())?
-            Ok(AnyPrivateKey {
-                kind: AnyKeyKind.Rsa { core, algorithm: SignatureAlgorithm.RsaPssSha256 }
-            })
-        } else if label.asStr() == "EC PRIVATE KEY" {
-            let (fs, scalar) = decodeEcPrivateDer(der.asSlice(), None)?
-            let pubUncompressed = nistPublicKey(fs, scalar.asSlice())
-            Ok(AnyPrivateKey {
-                kind: AnyKeyKind.Ecdsa { fieldSize: fs, scalar, pubUncompressed }
-            })
-        } else {
-            Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported PEM private key label"))
+    public func fromPem(pem: &string) raises Error -> AnyPrivateKey {
+        let (label, der) = pemDecodeSecret(pem)?
+        match label.asStr() {
+            "PRIVATE KEY" => AnyPrivateKey.fromDer(der.exposeSecret())?
+            "RSA PRIVATE KEY" => {
+                let core = RsaPrivateCore.fromPkcs1Der(der.exposeSecret())?
+                AnyPrivateKey {
+                    kind: AnyKeyKind.Rsa { core, algorithm: SignatureAlgorithm.RsaPssSha256 }
+                }
+            }
+            "EC PRIVATE KEY" => {
+                let (fs, scalar) = decodeEcPrivateDer(der.exposeSecret(), None)?
+                let pubUncompressed = nistPublicKey(fs, scalar.asSlice())
+                AnyPrivateKey {
+                    kind: AnyKeyKind.Ecdsa { fieldSize: fs, scalar, pubUncompressed }
+                }
+            }
+            _ => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported PEM private key label")
         }
-        zeroize(der.asMutSlice())
-        res
     }
 
     /// Parses a signing private key from PKCS #8, legacy PKCS #1 RSA, or
     /// legacy SEC 1 EC DER.
-    public func fromDer(der: &[uint8]) -> Result<AnyPrivateKey> {
+    public func fromDer(der: &[uint8]) raises Error -> AnyPrivateKey {
         var top = DerReader.new(der)
         var seq = top.readSequence()?
         top.expectEnd()?
@@ -72,20 +71,20 @@ implement AnyPrivateKey {
             // SEC 1 ECPrivateKey
             let (fs, scalar) = decodeEcPrivateDer(der, None)?
             let pubUncompressed = nistPublicKey(fs, scalar.asSlice())
-            return Ok(AnyPrivateKey {
+            return AnyPrivateKey {
                 kind: AnyKeyKind.Ecdsa { fieldSize: fs, scalar, pubUncompressed }
-            })
+            }
         }
         if version != 0 {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: unsupported private key DER version"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto: unsupported private key DER version")
         }
         match seq.peekTag() {
             Some(0x02) => {
                 // Legacy PKCS #1 RSAPrivateKey
                 let core = RsaPrivateCore.fromPkcs1Der(der)?
-                Ok(AnyPrivateKey {
+                AnyPrivateKey {
                     kind: AnyKeyKind.Rsa { core, algorithm: SignatureAlgorithm.RsaPssSha256 }
-                })
+                }
             }
             Some(0x30) => {
                 // PKCS #8 PrivateKeyInfo — dispatch on AlgorithmIdentifier OID.
@@ -96,31 +95,31 @@ implement AnyPrivateKey {
                     var seed: [uint8; 32] = [0; 32]
                     copyInto(&mut seed, seedVec.asSlice())
                     let (scalar, prefix, pubBytes) = ed25519ExpandSeed(&seed)
-                    Ok(AnyPrivateKey {
+                    AnyPrivateKey {
                         kind: AnyKeyKind.Ed25519 { seed, scalar, prefix, pubBytes }
-                    })
+                    }
                 } else if constantTimeEquals(oid, &OID_EC_PUBLIC_KEY) {
                     let (fs, scalar) = decodeEcPrivateDer(der, None)?
                     let pubUncompressed = nistPublicKey(fs, scalar.asSlice())
-                    Ok(AnyPrivateKey {
+                    AnyPrivateKey {
                         kind: AnyKeyKind.Ecdsa { fieldSize: fs, scalar, pubUncompressed }
-                    })
+                    }
                 } else if constantTimeEquals(oid, &OID_RSA_ENCRYPTION) {
                     let core = RsaPrivateCore.fromDer(der)?
-                    Ok(AnyPrivateKey {
+                    AnyPrivateKey {
                         kind: AnyKeyKind.Rsa { core, algorithm: SignatureAlgorithm.RsaPssSha256 }
-                    })
+                    }
                 } else {
-                    Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported PKCS#8 algorithm OID"))
+                    raise Error.new(ErrorKind.Unsupported, "crypto: unsupported PKCS#8 algorithm OID")
                 }
             }
-            _ => Err(derErr())
+            _ => raise derErr()
         }
     }
 
     /// Selects a specific RSA signature scheme (e.g. `RsaPssSha384` or
     /// `RsaPkcs1Sha256`). Fails with `Unsupported` if incompatible with this key.
-    public func withAlgorithm(var self, alg: SignatureAlgorithm) -> Result<AnyPrivateKey> {
+    public func withAlgorithm(var self, alg: SignatureAlgorithm) raises Error -> AnyPrivateKey {
         match &mut self.kind {
             AnyKeyKind.Rsa { algorithm, .. } => {
                 match alg {
@@ -131,16 +130,16 @@ implement AnyPrivateKey {
                     | SignatureAlgorithm.RsaPkcs1Sha384
                     | SignatureAlgorithm.RsaPkcs1Sha512 => {
                         *algorithm = alg
-                        Ok(self)
+                        self
                     }
-                    _ => Err(Error.new(ErrorKind.Unsupported, "crypto: algorithm incompatible with RSA key"))
+                    _ => raise Error.new(ErrorKind.Unsupported, "crypto: algorithm incompatible with RSA key")
                 }
             }
             _ => {
                 if self.algorithm() == alg {
-                    Ok(self)
+                    self
                 } else {
-                    Err(Error.new(ErrorKind.Unsupported, "crypto: algorithm incompatible with key type"))
+                    raise Error.new(ErrorKind.Unsupported, "crypto: algorithm incompatible with key type")
                 }
             }
         }
@@ -180,11 +179,11 @@ implement Signer for AnyPrivateKey {
         }
     }
 
-    func sign(&self, message: &[uint8]) -> Result<Vec<uint8>> {
+    func sign(&self, message: &[uint8]) raises Error -> Vec<uint8> {
         match &self.kind {
             AnyKeyKind.Ed25519 { scalar, prefix, pubBytes, .. } => {
                 let sig = ed25519SignExpanded(scalar, prefix, pubBytes, message)
-                Ok(sliceToVec(&sig))
+                sliceToVec(&sig)
             }
             AnyKeyKind.Ecdsa { fieldSize, scalar, .. } => {
                 var extra: [uint8; 32] = [0; 32]
@@ -200,17 +199,17 @@ implement Signer for AnyPrivateKey {
                     nistEcdsaSign<Sha512>(66, scalar.asSlice(), d.asBytes(), Some(&extra[0..32]))
                 }
                 zeroize(&mut extra)
-                Ok(encodeEcdsaSigDer(r.asSlice(), s.asSlice()))
+                encodeEcdsaSigDer(r.asSlice(), s.asSlice())
             }
             AnyKeyKind.Rsa { core, algorithm } => {
                 match *algorithm {
-                    SignatureAlgorithm.RsaPssSha256 => core.signPss<Sha256>(message)
-                    SignatureAlgorithm.RsaPssSha384 => core.signPss<Sha384>(message)
-                    SignatureAlgorithm.RsaPssSha512 => core.signPss<Sha512>(message)
-                    SignatureAlgorithm.RsaPkcs1Sha256 => core.signPkcs1v15<Sha256>(message)
-                    SignatureAlgorithm.RsaPkcs1Sha384 => core.signPkcs1v15<Sha384>(message)
-                    SignatureAlgorithm.RsaPkcs1Sha512 => core.signPkcs1v15<Sha512>(message)
-                    _ => Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported RSA algorithm"))
+                    SignatureAlgorithm.RsaPssSha256 => core.signPss<Sha256>(message)?
+                    SignatureAlgorithm.RsaPssSha384 => core.signPss<Sha384>(message)?
+                    SignatureAlgorithm.RsaPssSha512 => core.signPss<Sha512>(message)?
+                    SignatureAlgorithm.RsaPkcs1Sha256 => core.signPkcs1v15<Sha256>(message)?
+                    SignatureAlgorithm.RsaPkcs1Sha384 => core.signPkcs1v15<Sha384>(message)?
+                    SignatureAlgorithm.RsaPkcs1Sha512 => core.signPkcs1v15<Sha512>(message)?
+                    _ => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported RSA algorithm")
                 }
             }
         }
@@ -218,8 +217,8 @@ implement Signer for AnyPrivateKey {
 }
 
 implement Debug for AnyPrivateKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("AnyPrivateKey({})", self.algorithm()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("AnyPrivateKey({})", self.algorithm()).asStr())?
     }
 }
 

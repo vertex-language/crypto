@@ -8,13 +8,13 @@
 
 package mldsa
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { blackBox } from "hint"
 import { PhantomData } from "marker"
 import random from "random"
 import {
-    Error, ErrorKind, Result, SecretBytes, Shake128, Shake256,
-    constantTimeEquals, copyInto, sliceToVec, zeroize, zeroizeWords,
+    Error, ErrorKind, SecretBytes, Shake128, Shake256, constantTimeEquals, copyInto, sliceToVec,
+    zeroize, zeroizeWords,
 } from "crypto"
 
 const N: uint = 256
@@ -520,9 +520,9 @@ func lowBitsExceedBound(w: &Poly, bound: uint32, gamma2Div: uint32) -> bool {
     false
 }
 
-func computeMu(tr: &[uint8; 64], msg: &[uint8], context: &[uint8]) -> Result<[uint8; 64]> {
+func computeMu(tr: &[uint8; 64], msg: &[uint8], context: &[uint8]) raises Error -> [uint8; 64] {
     if context.len() > 255 {
-        return Err(Error.new(ErrorKind.InvalidLength, "crypto/mldsa: context string must be <= 255 bytes"))
+        raise Error.new(ErrorKind.InvalidLength, "crypto/mldsa: context string must be <= 255 bytes")
     }
     var xof = Shake256.new()
     xof.update(tr)
@@ -531,7 +531,7 @@ func computeMu(tr: &[uint8; 64], msg: &[uint8], context: &[uint8]) -> Result<[ui
     xof.update(msg)
     var mu: [uint8; 64] = [0; 64]
     xof.reader().read(&mut mu)
-    Ok(mu)
+    mu
 }
 
 // ============================================================================
@@ -741,15 +741,15 @@ implement<P: MlDsaParameters> PrivateKey<P> {
         }
     }
 
-    public func fromBytes(bytes: &[uint8]) -> Result<PrivateKey<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PrivateKey<P> {
         if bytes.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mldsa: private key seed must be 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mldsa: private key seed must be 32 bytes")
         }
         var seed: [uint8; 32] = [0; 32]
         copyInto(&mut seed, bytes)
         let key = PrivateKey<P>.fromSeed(&seed)
         zeroize(&mut seed)
-        Ok(key)
+        key
     }
 
     public func toBytes(&self) -> SecretBytes<32> {
@@ -766,20 +766,20 @@ implement<P: MlDsaParameters> PrivateKey<P> {
 
     /// Signs `message` with optional `context` string (`<= 255` bytes) using
     /// hedged FIPS 204 signing (32 bytes of fresh OS randomness).
-    public func sign(&self, message: &[uint8], context: &[uint8]) -> Result<Signature<P>> {
+    public func sign(&self, message: &[uint8], context: &[uint8]) raises Error -> Signature<P> {
         let mu = computeMu(&self.tr, message, context)?
         var rnd: [uint8; 32] = [0; 32]
         random.fill(&mut rnd)
         let sig = self.signInternal(&mu, &rnd)
         zeroize(&mut rnd)
-        Ok(Signature { bytes: sig, params: PhantomData })
+        Signature { bytes: sig, params: PhantomData }
     }
 
     /// Deterministic FIPS 204 signing (`rnd = 0^32`), for known-answer tests.
-    public func signDeterministic(&self, message: &[uint8], context: &[uint8]) -> Result<Signature<P>> {
+    public func signDeterministic(&self, message: &[uint8], context: &[uint8]) raises Error -> Signature<P> {
         let mu = computeMu(&self.tr, message, context)?
         let rnd: [uint8; 32] = [0; 32]
-        Ok(Signature { bytes: self.signInternal(&mu, &rnd), params: PhantomData })
+        Signature { bytes: self.signInternal(&mu, &rnd), params: PhantomData }
     }
 
     func signInternal(&self, mu: &[uint8; 64], rnd: &[uint8; 32]) -> Vec<uint8> {
@@ -930,8 +930,8 @@ implement<P: MlDsaParameters> PrivateKey<P> {
 }
 
 implement<P: MlDsaParameters> Debug for PrivateKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mldsa.PrivateKey<{}>(..)", P.NAME).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mldsa.PrivateKey<{}>(..)", P.NAME).asStr())?
     }
 }
 
@@ -949,15 +949,15 @@ implement<P: MlDsaParameters> Drop for PrivateKey<P> {
 }
 
 implement<P: MlDsaParameters> PublicKey<P> {
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey<P> {
         if bytes.len() != P.PUBLIC_KEY_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mldsa: invalid public key length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mldsa: invalid public key length")
         }
         var trXof = Shake256.new()
         trXof.update(bytes)
         var tr: [uint8; 64] = [0; 64]
         trXof.reader().read(&mut tr)
-        Ok(PublicKey { raw: sliceToVec(bytes), tr, params: PhantomData })
+        PublicKey { raw: sliceToVec(bytes), tr, params: PhantomData }
     }
 
     public func toBytes(&self) -> Vec<uint8> {
@@ -965,14 +965,15 @@ implement<P: MlDsaParameters> PublicKey<P> {
     }
 
     /// Verifies `signature` over `message` and `context` (FIPS 204 Algorithm 3).
-    public func verify(&self, message: &[uint8], context: &[uint8], signature: &Signature<P>) -> Result<()> {
-        let mu = match computeMu(&self.tr, message, context) {
-            Ok(m) => m
-            Err(_) => return Err(Error.verificationFailed())
+    public func verify(&self, message: &[uint8], context: &[uint8], signature: &Signature<P>) raises Error {
+        let mu = try {
+            computeMu(&self.tr, message, context)?
+        } except {
+            raise Error.verificationFailed()
         }
         let sig = signature.bytes.asSlice()
         if sig.len() != P.SIGNATURE_LENGTH {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let p = paramsOf<P>()
         let beta = (p.tau * p.eta) as uint32
@@ -1017,7 +1018,7 @@ implement<P: MlDsaParameters> PublicKey<P> {
         while i < p.l {
             let zi = bitUnpack(&sig[pos..pos + zPolyLen], p.gamma1)
             if coeffsExceedBound(&zi, gamma1Beta) {
-                return Err(Error.verificationFailed())
+                raise Error.verificationFailed()
             }
             zHat.push(zi.ntt())
             pos += zPolyLen
@@ -1027,7 +1028,7 @@ implement<P: MlDsaParameters> PublicKey<P> {
         // Strict hint decoding
         let hintSlice = &sig[pos..sig.len()]
         if hintSlice.len() != p.omega + p.k {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         var hints: Vec<[uint8; 256]> = vec[[0; 256]; p.k]
         var idx: uint = 0
@@ -1035,12 +1036,12 @@ implement<P: MlDsaParameters> PublicKey<P> {
         while i < p.k {
             let limit = hintSlice[p.omega + i] as uint
             if limit < idx || limit > p.omega {
-                return Err(Error.verificationFailed())
+                raise Error.verificationFailed()
             }
             let first = idx
             while idx < limit {
                 if idx > first && hintSlice[idx - 1] >= hintSlice[idx] {
-                    return Err(Error.verificationFailed())
+                    raise Error.verificationFailed()
                 }
                 hints[i][hintSlice[idx] as uint] = 1
                 idx += 1
@@ -1049,7 +1050,7 @@ implement<P: MlDsaParameters> PublicKey<P> {
         }
         while idx < p.omega {
             if hintSlice[idx] != 0 {
-                return Err(Error.verificationFailed())
+                raise Error.verificationFailed()
             }
             idx += 1
         }
@@ -1076,10 +1077,8 @@ implement<P: MlDsaParameters> PublicKey<P> {
         var computedCh: Vec<uint8> = vec[0; chLen]
         chXof.reader().read(computedCh.asMutSlice())
 
-        if constantTimeEquals(ch, computedCh.asSlice()) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+        if !constantTimeEquals(ch, computedCh.asSlice()) {
+            raise Error.verificationFailed()
         }
     }
 }
@@ -1099,17 +1098,17 @@ implement<P: MlDsaParameters> PartialEq for PublicKey<P> {
 implement<P: MlDsaParameters> Eq for PublicKey<P> {}
 
 implement<P: MlDsaParameters> Debug for PublicKey<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mldsa.PublicKey<{}>({} bytes)", P.NAME, self.raw.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mldsa.PublicKey<{}>({} bytes)", P.NAME, self.raw.len()).asStr())?
     }
 }
 
 implement<P: MlDsaParameters> Signature<P> {
-    public func fromBytes(bytes: &[uint8]) -> Result<Signature<P>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> Signature<P> {
         if bytes.len() != P.SIGNATURE_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/mldsa: invalid signature length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/mldsa: invalid signature length")
         }
-        Ok(Signature { bytes: sliceToVec(bytes), params: PhantomData })
+        Signature { bytes: sliceToVec(bytes), params: PhantomData }
     }
 
     public func asBytes(&self) -> &[uint8] { self.bytes.asSlice() }
@@ -1131,7 +1130,7 @@ implement<P: MlDsaParameters> PartialEq for Signature<P> {
 implement<P: MlDsaParameters> Eq for Signature<P> {}
 
 implement<P: MlDsaParameters> Debug for Signature<P> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("mldsa.Signature<{}>({} bytes)", P.NAME, self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("mldsa.Signature<{}>({} bytes)", P.NAME, self.bytes.len()).asStr())?
     }
 }

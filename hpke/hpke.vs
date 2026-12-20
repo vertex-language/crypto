@@ -7,11 +7,10 @@
 
 package hpke
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import {
-    Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, Error, ErrorKind, HashFunction,
-    Hkdf, Hmac, P256, Result, Sha256, Sha384, Sha512, copyInto, sliceToVec,
-    zeroize,
+    Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, Error, ErrorKind, HashFunction, Hkdf, Hmac, P256, Sha256,
+    Sha384, Sha512, copyInto, sliceToVec, zeroize,
 } from "crypto"
 import x25519 from "crypto/x25519"
 import ecdh from "crypto/ecdh"
@@ -111,7 +110,7 @@ func labeledExtract<H: HashFunction>(suiteId: &[uint8], salt: &[uint8], label: &
     sliceToVec(prk.asBytes())
 }
 
-func labeledExpand<H: HashFunction>(suiteId: &[uint8], prk: &[uint8], label: &[uint8], info: &[uint8], length: uint) -> Result<Vec<uint8>> {
+func labeledExpand<H: HashFunction>(suiteId: &[uint8], prk: &[uint8], label: &[uint8], info: &[uint8], length: uint) raises Error -> Vec<uint8> {
     var labeledInfo = Vec.withCapacity(2 + 7 + suiteId.len() + label.len() + info.len())
     pushBe16(&mut labeledInfo, length as uint16)
     labeledInfo.extendFromSlice(b"HPKE-v1")
@@ -121,7 +120,7 @@ func labeledExpand<H: HashFunction>(suiteId: &[uint8], prk: &[uint8], label: &[u
     var out: Vec<uint8> = vec[0; length]
     let hkdf = Hkdf<H>.fromPseudorandomKey(prk)?
     hkdf.expand(labeledInfo.asSlice(), out.asMutSlice())?
-    Ok(out)
+    out
 }
 
 func kdfLabeledExtract(kdf: KdfId, suiteId: &[uint8], salt: &[uint8], label: &[uint8], ikm: &[uint8]) -> Vec<uint8> {
@@ -132,11 +131,11 @@ func kdfLabeledExtract(kdf: KdfId, suiteId: &[uint8], salt: &[uint8], label: &[u
     }
 }
 
-func kdfLabeledExpand(kdf: KdfId, suiteId: &[uint8], prk: &[uint8], label: &[uint8], info: &[uint8], length: uint) -> Result<Vec<uint8>> {
+func kdfLabeledExpand(kdf: KdfId, suiteId: &[uint8], prk: &[uint8], label: &[uint8], info: &[uint8], length: uint) raises Error -> Vec<uint8> {
     match kdf {
-        KdfId.HkdfSha256 => labeledExpand<Sha256>(suiteId, prk, label, info, length)
-        KdfId.HkdfSha384 => labeledExpand<Sha384>(suiteId, prk, label, info, length)
-        KdfId.HkdfSha512 => labeledExpand<Sha512>(suiteId, prk, label, info, length)
+        KdfId.HkdfSha256 => labeledExpand<Sha256>(suiteId, prk, label, info, length)?
+        KdfId.HkdfSha384 => labeledExpand<Sha384>(suiteId, prk, label, info, length)?
+        KdfId.HkdfSha512 => labeledExpand<Sha512>(suiteId, prk, label, info, length)?
     }
 }
 
@@ -148,7 +147,7 @@ func kdfNh(kdf: KdfId) -> uint {
     }
 }
 
-func kemExtractAndExpand(kemId: KemId, dh: &[uint8], enc: &[uint8], pkRm: &[uint8]) -> Result<Vec<uint8>> {
+func kemExtractAndExpand(kemId: KemId, dh: &[uint8], enc: &[uint8], pkRm: &[uint8]) raises Error -> Vec<uint8> {
     var kemSuiteId = Vec.withCapacity(5)
     kemSuiteId.extendFromSlice(b"KEM")
     pushBe16(&mut kemSuiteId, kemCode(kemId))
@@ -160,7 +159,7 @@ func kemExtractAndExpand(kemId: KemId, dh: &[uint8], enc: &[uint8], pkRm: &[uint
     var eaePrk = labeledExtract<Sha256>(kemSuiteId.asSlice(), b"", b"eae_prk", dh)
     let ss = labeledExpand<Sha256>(kemSuiteId.asSlice(), eaePrk.asSlice(), b"shared_secret", kemContext.asSlice(), 32)?
     zeroize(eaePrk.asMutSlice())
-    Ok(ss)
+    ss
 }
 
 struct Context {
@@ -180,7 +179,7 @@ implement Drop for Context {
 }
 
 implement Context {
-    func keyScheduleBase(suite: Suite, sharedSecret: &[uint8], info: &[uint8]) -> Result<Context> {
+    func keyScheduleBase(suite: Suite, sharedSecret: &[uint8], info: &[uint8]) raises Error -> Context {
         var suiteId = Vec.withCapacity(10)
         suiteId.extendFromSlice(b"HPKE")
         pushBe16(&mut suiteId, kemCode(suite.kem))
@@ -204,7 +203,7 @@ implement Context {
         let exporterSecret = kdfLabeledExpand(suite.kdf, suiteId.asSlice(), secret.asSlice(), b"exp", ksContext.asSlice(), kdfNh(suite.kdf))?
         zeroize(secret.asMutSlice())
 
-        Ok(Context { suite, key, baseNonce, exporterSecret, seq: 0 })
+        Context { suite, key, baseNonce, exporterSecret, seq: 0 }
     }
 
     func computeNonce(&self) -> [uint8; 12] {
@@ -218,9 +217,9 @@ implement Context {
         n
     }
 
-    func seal(&mut self, aad: &[uint8], plaintext: &[uint8]) -> Result<Vec<uint8>> {
+    func seal(&mut self, aad: &[uint8], plaintext: &[uint8]) raises Error -> Vec<uint8> {
         if self.seq == 0xffffffffffffffff {
-            return Err(Error.new(ErrorKind.Unsupported, "crypto/hpke: sequence number overflow"))
+            raise Error.new(ErrorKind.Unsupported, "crypto/hpke: sequence number overflow")
         }
         let nonce = self.computeNonce()
         let ct = match self.suite.aead {
@@ -229,12 +228,12 @@ implement Context {
             AeadId.ChaCha20Poly1305 => ChaCha20Poly1305.fromBytes(self.key.asSlice())?.seal(&nonce, plaintext, aad)
         }
         self.seq += 1
-        Ok(ct)
+        ct
     }
 
-    func open(&mut self, aad: &[uint8], ciphertext: &[uint8]) -> Result<Vec<uint8>> {
+    func open(&mut self, aad: &[uint8], ciphertext: &[uint8]) raises Error -> Vec<uint8> {
         if self.seq == 0xffffffffffffffff {
-            return Err(Error.new(ErrorKind.Unsupported, "crypto/hpke: sequence number overflow"))
+            raise Error.new(ErrorKind.Unsupported, "crypto/hpke: sequence number overflow")
         }
         let nonce = self.computeNonce()
         let pt = match self.suite.aead {
@@ -243,16 +242,16 @@ implement Context {
             AeadId.ChaCha20Poly1305 => ChaCha20Poly1305.fromBytes(self.key.asSlice())?.open(&nonce, ciphertext, aad)?
         }
         self.seq += 1
-        Ok(pt)
+        pt
     }
 
-    func export(&self, exporterContext: &[uint8], length: uint) -> Result<Vec<uint8>> {
+    func export(&self, exporterContext: &[uint8], length: uint) raises Error -> Vec<uint8> {
         var suiteId = Vec.withCapacity(10)
         suiteId.extendFromSlice(b"HPKE")
         pushBe16(&mut suiteId, kemCode(self.suite.kem))
         pushBe16(&mut suiteId, kdfCode(self.suite.kdf))
         pushBe16(&mut suiteId, aeadCode(self.suite.aead))
-        kdfLabeledExpand(self.suite.kdf, suiteId.asSlice(), self.exporterSecret.asSlice(), b"sec", exporterContext, length)
+        kdfLabeledExpand(self.suite.kdf, suiteId.asSlice(), self.exporterSecret.asSlice(), b"sec", exporterContext, length)?
     }
 }
 
@@ -270,7 +269,7 @@ public struct Recipient {
 implement Sender {
     /// Sets up an HPKE Base sender for `recipientPublicKeyBytes` and returns
     /// `(encapsulatedKey, Sender)`.
-    public func new(suite: Suite, recipientPublicKey: &[uint8], info: &[uint8]) -> Result<(Vec<uint8>, Sender)> {
+    public func new(suite: Suite, recipientPublicKey: &[uint8], info: &[uint8]) raises Error -> (Vec<uint8>, Sender) {
         let (enc, var ss) = match suite.kem {
             KemId.DhkemX25519Sha256 => {
                 let pkR = x25519.PublicKey.fromBytes(recipientPublicKey)?
@@ -291,12 +290,12 @@ implement Sender {
         }
         let ctx = Context.keyScheduleBase(suite, ss.asSlice(), info)?
         zeroize(ss.asMutSlice())
-        Ok((enc.clone(), Sender { ctx, enc }))
+        (enc.clone(), Sender { ctx, enc })
     }
 
     /// Deterministic setup with an explicit ephemeral private key, for RFC 9180
     /// known-answer tests.
-    public func newWithEphemeral(suite: Suite, recipientPublicKey: &[uint8], ephemeralPrivateKey: &[uint8], info: &[uint8]) -> Result<(Vec<uint8>, Sender)> {
+    public func newWithEphemeral(suite: Suite, recipientPublicKey: &[uint8], ephemeralPrivateKey: &[uint8], info: &[uint8]) raises Error -> (Vec<uint8>, Sender) {
         let (enc, var ss) = match suite.kem {
             KemId.DhkemX25519Sha256 => {
                 let pkR = x25519.PublicKey.fromBytes(recipientPublicKey)?
@@ -317,7 +316,7 @@ implement Sender {
         }
         let ctx = Context.keyScheduleBase(suite, ss.asSlice(), info)?
         zeroize(ss.asMutSlice())
-        Ok((enc.clone(), Sender { ctx, enc }))
+        (enc.clone(), Sender { ctx, enc })
     }
 
     /// The encapsulated ephemeral public key to transmit to the recipient.
@@ -326,24 +325,24 @@ implement Sender {
     }
 
     /// Encrypts `plaintext` with associated data `aad`.
-    public func seal(&mut self, aad: &[uint8], plaintext: &[uint8]) -> Result<Vec<uint8>> {
-        self.ctx.seal(aad, plaintext)
+    public func seal(&mut self, aad: &[uint8], plaintext: &[uint8]) raises Error -> Vec<uint8> {
+        self.ctx.seal(aad, plaintext)?
     }
 
     /// Exports a secret of `length` bytes bound to `exporterContext`.
-    public func export(&self, exporterContext: &[uint8], length: uint) -> Result<Vec<uint8>> {
-        self.ctx.export(exporterContext, length)
+    public func export(&self, exporterContext: &[uint8], length: uint) raises Error -> Vec<uint8> {
+        self.ctx.export(exporterContext, length)?
     }
 }
 
 implement Debug for Sender {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hpke.Sender(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hpke.Sender(..)")? }
 }
 
 implement Recipient {
     /// Sets up an HPKE Base recipient from `recipientPrivateKey` bytes and the
     /// sender's `encapsulatedKey`.
-    public func new(suite: Suite, recipientPrivateKey: &[uint8], encapsulatedKey: &[uint8], info: &[uint8]) -> Result<Recipient> {
+    public func new(suite: Suite, recipientPrivateKey: &[uint8], encapsulatedKey: &[uint8], info: &[uint8]) raises Error -> Recipient {
         var ss = match suite.kem {
             KemId.DhkemX25519Sha256 => {
                 let skR = x25519.PrivateKey.fromBytes(recipientPrivateKey)?
@@ -362,20 +361,20 @@ implement Recipient {
         }
         let ctx = Context.keyScheduleBase(suite, ss.asSlice(), info)?
         zeroize(ss.asMutSlice())
-        Ok(Recipient { ctx })
+        Recipient { ctx }
     }
 
     /// Decrypts `ciphertext` with associated data `aad`.
-    public func open(&mut self, aad: &[uint8], ciphertext: &[uint8]) -> Result<Vec<uint8>> {
-        self.ctx.open(aad, ciphertext)
+    public func open(&mut self, aad: &[uint8], ciphertext: &[uint8]) raises Error -> Vec<uint8> {
+        self.ctx.open(aad, ciphertext)?
     }
 
     /// Exports a secret of `length` bytes bound to `exporterContext`.
-    public func export(&self, exporterContext: &[uint8], length: uint) -> Result<Vec<uint8>> {
-        self.ctx.export(exporterContext, length)
+    public func export(&self, exporterContext: &[uint8], length: uint) raises Error -> Vec<uint8> {
+        self.ctx.export(exporterContext, length)?
     }
 }
 
 implement Debug for Recipient {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hpke.Recipient(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hpke.Recipient(..)")? }
 }

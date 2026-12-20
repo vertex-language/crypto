@@ -7,7 +7,7 @@
 
 package crypto
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { fromUtf8Unchecked } from "str"
 
 /// A fixed-size secret, such as a 32-byte X25519 private key.
@@ -37,8 +37,8 @@ implement<const N: uint> PartialEq for SecretBytes<N> {
 implement<const N: uint> Eq for SecretBytes<N> {}
 
 implement<const N: uint> Debug for SecretBytes<N> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("SecretBytes({} bytes)", N).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("SecretBytes({} bytes)", N).asStr())?
     }
 }
 
@@ -80,8 +80,8 @@ implement PartialEq for SecretVec {
 implement Eq for SecretVec {}
 
 implement Debug for SecretVec {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("SecretVec({} bytes)", self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("SecretVec({} bytes)", self.bytes.len()).asStr())?
     }
 }
 
@@ -124,8 +124,8 @@ implement PartialEq for SecretString {
 implement Eq for SecretString {}
 
 implement Debug for SecretString {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("SecretString({} bytes)", self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("SecretString({} bytes)", self.bytes.len()).asStr())?
     }
 }
 
@@ -155,8 +155,8 @@ implement SharedSecret {
 
     /// Derives a `length`-byte key with HKDF over `H`, using `salt` and the
     /// context string `info` (RFC 5869).
-    public func deriveKey<H: HashFunction>(&self, salt: &[uint8], info: &[uint8], length: uint) -> Result<SymmetricKey> {
-        Hkdf<H>.deriveKey(self.bytes.asSlice(), salt, info, length)
+    public func deriveKey<H: HashFunction>(&self, salt: &[uint8], info: &[uint8], length: uint) raises Error -> SymmetricKey {
+        Hkdf<H>.deriveKey(self.bytes.asSlice(), salt, info, length)?
     }
 
     /// The raw secret, for protocols with their own key schedule.
@@ -175,8 +175,8 @@ implement PartialEq for SharedSecret {
 implement Eq for SharedSecret {}
 
 implement Debug for SharedSecret {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("SharedSecret({} bytes)", self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("SharedSecret({} bytes)", self.bytes.len()).asStr())?
     }
 }
 

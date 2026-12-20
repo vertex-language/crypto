@@ -22,13 +22,13 @@ public trait Aead: Sized {
     type Nonce
 
     /// Keys the AEAD. A key of the wrong length is `InvalidLength`.
-    func fromKey(key: &SymmetricKey) -> Result<Self>
+    func fromKey(key: &SymmetricKey) raises Error -> Self
 
     /// Encrypts `plaintext` and returns ciphertext with the tag appended.
     func seal(&self, nonce: &Self.Nonce, plaintext: &[uint8], associatedData: &[uint8]) -> Vec<uint8>
 
     /// Checks and decrypts what `seal` returned.
-    func open(&self, nonce: &Self.Nonce, sealed: &[uint8], associatedData: &[uint8]) -> Result<Vec<uint8>>
+    func open(&self, nonce: &Self.Nonce, sealed: &[uint8], associatedData: &[uint8]) raises Error -> Vec<uint8>
 
     /// Encrypts `buffer` in place and appends the tag. No allocation beyond
     /// the tag's room in `buffer`.
@@ -36,5 +36,5 @@ public trait Aead: Sized {
 
     /// Checks and decrypts `buffer` (ciphertext then tag) in place, and
     /// returns the plaintext part. On failure the buffer is zeroed.
-    func openInPlace<a>(&self, nonce: &Self.Nonce, associatedData: &[uint8], buffer: &a mut [uint8]) -> Result<&a mut [uint8]>
+    func openInPlace<a>(&self, nonce: &Self.Nonce, associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8]
 }

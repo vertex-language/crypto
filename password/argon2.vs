@@ -5,8 +5,8 @@ package password
 import base64 from "encoding/base64"
 import random from "random"
 import {
-    Error, ErrorKind, Result, SymmetricKey,
-    copyInto, loadLe64, rotr64, storeLe32, storeLe64, zeroize, zeroizeWords,
+    Error, ErrorKind, SecretVec, SymmetricKey, copyInto, loadLe64, rotr64, storeLe32, storeLe64,
+    zeroize, zeroizeWords,
 } from "crypto"
 
 // ============================================================================
@@ -290,16 +290,16 @@ implement Argon2id {
     }
 
     /// Computes raw Argon2id output bytes for `password` and `salt`.
-    public func deriveRaw(&self, password: &[uint8], salt: &[uint8]) -> Result<Vec<uint8>> {
+    public func deriveRaw(&self, password: &[uint8], salt: &[uint8]) raises Error -> Vec<uint8> {
         if self.parallelism == 0 || self.iterations == 0 || self.outputLength < 4 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/password: invalid Argon2id parameters"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/password: invalid Argon2id parameters")
         }
         let minMem = 8 * self.parallelism
         if self.memoryKiB < minMem {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/password: Argon2id memory too small"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/password: Argon2id memory too small")
         }
         if salt.len() < 8 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/password: Argon2id salt must be >= 8 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/password: Argon2id salt must be >= 8 bytes")
         }
 
         let lanes = self.parallelism as uint
@@ -444,26 +444,24 @@ implement Argon2id {
             bi += 1
         }
         zeroize(&mut cBytes)
-        Ok(out)
+        out
     }
 
     /// Derives a `SymmetricKey` using these Argon2id parameters.
-    public func deriveKey(&self, password: &[uint8], salt: &[uint8]) -> Result<SymmetricKey> {
-        var raw = self.deriveRaw(password, salt)?
-        let key = SymmetricKey.fromBytes(raw.asSlice())
-        zeroize(raw.asMutSlice())
-        key
+    public func deriveKey(&self, password: &[uint8], salt: &[uint8]) raises Error -> SymmetricKey {
+        let raw = SecretVec.new(self.deriveRaw(password, salt)?)
+        SymmetricKey.fromBytes(raw.exposeSecret())?
     }
 
     /// Hashes `password` with a fresh 16-byte OS random salt and formats as a
     /// PHC string (`$argon2id$v=19$m=...,t=...,p=...$<salt>$<hash>`).
-    public func hashBlocking(&self, password: &[uint8]) -> Result<string> {
+    public func hashBlocking(&self, password: &[uint8]) raises Error -> string {
         var salt: [uint8; 16] = [0; 16]
         random.fill(&mut salt)
         let tag = self.deriveRaw(password, &salt)?
         let saltB64 = base64.encodeNoPad(&salt)
         let tagB64 = base64.encodeNoPad(tag.asSlice())
-        Ok(format("$argon2id$v=19$m={},t={},p={}${}${}",
-            self.memoryKiB, self.iterations, self.parallelism, saltB64, tagB64))
+        format("$argon2id$v=19$m={},t={},p={}${}${}",
+            self.memoryKiB, self.iterations, self.parallelism, saltB64, tagB64)
     }
 }

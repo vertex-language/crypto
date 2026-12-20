@@ -2,7 +2,7 @@
 
 package crypto
 
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 import { PhantomData } from "marker"
 
 /// The largest output of any hash here (SHA-512), in bytes.
@@ -60,9 +60,9 @@ implement<H: HashFunction> Digest<H> {
     }
 
     /// Wraps raw digest bytes, e.g. a checksum read from a file.
-    public func fromBytes(bytes: &[uint8]) -> Result<Digest<H>> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> Digest<H> {
         if bytes.len() != H.OUTPUT_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: digest has the wrong length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: digest has the wrong length")
         }
         var digest = Digest.zeroed()
         var i: uint = 0
@@ -70,15 +70,15 @@ implement<H: HashFunction> Digest<H> {
             digest.bytes[i] = bytes[i]
             i += 1
         }
-        Ok(digest)
+        digest
     }
 
     /// Parses a hex digest (either case), e.g. the first field of a
     /// `sha256sum` line.
-    public func fromHex(text: &string) -> Result<Digest<H>> {
+    public func fromHex(text: &string) raises Error -> Digest<H> {
         var digest = Digest.zeroed()
         decodeHexInto(text, &mut digest.bytes[0..H.OUTPUT_LENGTH])?
-        Ok(digest)
+        digest
     }
 
     /// The digest bytes.
@@ -109,13 +109,13 @@ implement<H: HashFunction> PartialEq for Digest<H> {
 implement<H: HashFunction> Eq for Digest<H> {}
 
 implement<H: HashFunction> Display for Digest<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.toHex().asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.toHex().asStr())?
     }
 }
 
 implement<H: HashFunction> Debug for Digest<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.toHex().asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.toHex().asStr())?
     }
 }

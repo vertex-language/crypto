@@ -6,12 +6,11 @@
 
 package rsa
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { PhantomData } from "marker"
 import {
-    Error, ErrorKind, HashFunction, Result, RsaHash, RsaPrivateCore,
-    RsaPublicCore, SecretString, SecretVec, SignatureAlgorithm, Signer,
-    Verifier, pemDecode, pemEncode, zeroize,
+    Error, ErrorKind, HashFunction, RsaHash, RsaPrivateCore, RsaPublicCore, SecretString, SecretVec,
+    SignatureAlgorithm, Signer, Verifier, pemDecode, pemDecodeSecret, pemEncode, zeroize,
 } from "crypto"
 
 /// RSASSA-PSS padding parameterized by hash `H` (salt length = `H.OUTPUT_LENGTH`).
@@ -30,8 +29,8 @@ implement<H: RsaHash> Clone for Pss<H> {
 implement<H: RsaHash> Copy for Pss<H> {}
 
 implement<H: RsaHash> Debug for Pss<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("rsa.Pss({})", H.PSS_ALGORITHM).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("rsa.Pss({})", H.PSS_ALGORITHM).asStr())?
     }
 }
 
@@ -51,8 +50,8 @@ implement<H: RsaHash> Clone for Pkcs1v15<H> {
 implement<H: RsaHash> Copy for Pkcs1v15<H> {}
 
 implement<H: RsaHash> Debug for Pkcs1v15<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("rsa.Pkcs1v15({})", H.PKCS1_ALGORITHM).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("rsa.Pkcs1v15({})", H.PKCS1_ALGORITHM).asStr())?
     }
 }
 
@@ -72,8 +71,8 @@ implement<H: HashFunction> Clone for Oaep<H> {
 implement<H: HashFunction> Copy for Oaep<H> {}
 
 implement<H: HashFunction> Debug for Oaep<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr("rsa.Oaep")
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr("rsa.Oaep")?
     }
 }
 
@@ -81,27 +80,27 @@ implement<H: HashFunction> Debug for Oaep<H> {
 /// `rsa.PrivateKey.sign`.
 public trait SignaturePadding: Copy + Send + Sync {
     func algorithm(&self) -> SignatureAlgorithm
-    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) -> Result<()>
-    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) -> Result<Vec<uint8>>
+    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) raises Error
+    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) raises Error -> Vec<uint8>
 }
 
 implement<H: RsaHash + Send + Sync> SignaturePadding for Pss<H> {
     func algorithm(&self) -> SignatureAlgorithm { H.PSS_ALGORITHM }
-    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) -> Result<()> {
-        pubKey.core.verifyPss<H>(message, signature)
+    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) raises Error {
+        pubKey.core.verifyPss<H>(message, signature)?
     }
-    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) -> Result<Vec<uint8>> {
-        privKey.core.signPss<H>(message)
+    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) raises Error -> Vec<uint8> {
+        privKey.core.signPss<H>(message)?
     }
 }
 
 implement<H: RsaHash + Send + Sync> SignaturePadding for Pkcs1v15<H> {
     func algorithm(&self) -> SignatureAlgorithm { H.PKCS1_ALGORITHM }
-    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) -> Result<()> {
-        pubKey.core.verifyPkcs1v15<H>(message, signature)
+    func verifyWith(&self, pubKey: &PublicKey, message: &[uint8], signature: &[uint8]) raises Error {
+        pubKey.core.verifyPkcs1v15<H>(message, signature)?
     }
-    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) -> Result<Vec<uint8>> {
-        privKey.core.signPkcs1v15<H>(message)
+    func signWith(&self, privKey: &PrivateKey, message: &[uint8]) raises Error -> Vec<uint8> {
+        privKey.core.signPkcs1v15<H>(message)?
     }
 }
 
@@ -133,17 +132,17 @@ public struct RsaSigner<S: SignaturePadding> {
 implement PublicKey {
     /// Parses a SubjectPublicKeyInfo DER RSA public key. Rejects keys under
     /// 2048 bits or invalid exponents.
-    public func fromDer(der: &[uint8]) -> Result<PublicKey> {
-        Ok(PublicKey { core: RsaPublicCore.fromSpkiDer(der)? })
+    public func fromDer(der: &[uint8]) raises Error -> PublicKey {
+        PublicKey { core: RsaPublicCore.fromSpkiDer(der)? }
     }
 
     /// Parses a PEM `PUBLIC KEY`.
-    public func fromPem(pem: &string) -> Result<PublicKey> {
+    public func fromPem(pem: &string) raises Error -> PublicKey {
         let (label, der) = pemDecode(pem)?
         if label.asStr() != "PUBLIC KEY" {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: expected PUBLIC KEY PEM"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: expected PUBLIC KEY PEM")
         }
-        PublicKey.fromDer(der.asSlice())
+        PublicKey.fromDer(der.asSlice())?
     }
 
     /// Encodes as SubjectPublicKeyInfo DER.
@@ -163,13 +162,13 @@ implement PublicKey {
     }
 
     /// Verifies `signature` over `message` using `scheme` (`Pss<H>` or `Pkcs1v15<H>`).
-    public func verify<S: SignaturePadding>(&self, message: &[uint8], signature: &[uint8], scheme: S) -> Result<()> {
-        scheme.verifyWith(self, message, signature)
+    public func verify<S: SignaturePadding>(&self, message: &[uint8], signature: &[uint8], scheme: S) raises Error {
+        scheme.verifyWith(self, message, signature)?
     }
 
     /// Encrypts `plaintext` with RSAES-OAEP (`Oaep<H>`) and optional `label`.
-    public func encrypt<H: HashFunction>(&self, plaintext: &[uint8], _scheme: Oaep<H>, label: &[uint8]) -> Result<Vec<uint8>> {
-        self.core.encryptOaep<H>(plaintext, label)
+    public func encrypt<H: HashFunction>(&self, plaintext: &[uint8], _scheme: Oaep<H>, label: &[uint8]) raises Error -> Vec<uint8> {
+        self.core.encryptOaep<H>(plaintext, label)?
     }
 
     /// Binds `scheme` to a copy of this public key, giving a `crypto.Verifier`.
@@ -187,41 +186,37 @@ implement PartialEq for PublicKey {
 implement Eq for PublicKey {}
 
 implement Debug for PublicKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("rsa.PublicKey({} bits)", self.core.bitLen()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("rsa.PublicKey({} bits)", self.core.bitLen()).asStr())?
     }
 }
 
 implement<S: SignaturePadding> Verifier for RsaVerifier<S> {
     func algorithm(&self) -> SignatureAlgorithm { self.scheme.algorithm() }
-    func verify(&self, message: &[uint8], signature: &[uint8]) -> Result<()> {
-        self.scheme.verifyWith(&self.key, message, signature)
+    func verify(&self, message: &[uint8], signature: &[uint8]) raises Error {
+        self.scheme.verifyWith(&self.key, message, signature)?
     }
 }
 
 implement PrivateKey {
     /// Generates a new RSA private key of `bits` bits (e = 65537). Rejects `< 2048`.
-    public func generate(bits: uint) -> Result<PrivateKey> {
-        Ok(PrivateKey { core: RsaPrivateCore.generate(bits)? })
+    public func generate(bits: uint) raises Error -> PrivateKey {
+        PrivateKey { core: RsaPrivateCore.generate(bits)? }
     }
 
     /// Parses PKCS #8 or legacy PKCS #1 DER. Rejects keys under 2048 bits.
-    public func fromDer(der: &[uint8]) -> Result<PrivateKey> {
-        Ok(PrivateKey { core: RsaPrivateCore.fromDer(der)? })
+    public func fromDer(der: &[uint8]) raises Error -> PrivateKey {
+        PrivateKey { core: RsaPrivateCore.fromDer(der)? }
     }
 
     /// Parses PKCS #8 (`PRIVATE KEY`) or legacy PKCS #1 (`RSA PRIVATE KEY`) PEM.
-    public func fromPem(pem: &string) -> Result<PrivateKey> {
-        let (label, var der) = pemDecode(pem)?
-        let res = if label.asStr() == "PRIVATE KEY" {
-            PrivateKey.fromDer(der.asSlice())
-        } else if label.asStr() == "RSA PRIVATE KEY" {
-            Ok(PrivateKey { core: RsaPrivateCore.fromPkcs1Der(der.asSlice())? })
-        } else {
-            Err(Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: expected PRIVATE KEY or RSA PRIVATE KEY PEM"))
+    public func fromPem(pem: &string) raises Error -> PrivateKey {
+        let (label, der) = pemDecodeSecret(pem)?
+        match label.asStr() {
+            "PRIVATE KEY" => PrivateKey.fromDer(der.exposeSecret())?
+            "RSA PRIVATE KEY" => PrivateKey { core: RsaPrivateCore.fromPkcs1Der(der.exposeSecret())? }
+            _ => raise Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: expected PRIVATE KEY or RSA PRIVATE KEY PEM")
         }
-        zeroize(der.asMutSlice())
-        res
     }
 
     /// Exports as PKCS #8 DER inside a zeroizing `SecretVec`.
@@ -248,13 +243,13 @@ implement PrivateKey {
     }
 
     /// Signs `message` using `scheme` (`Pss<H>` or `Pkcs1v15<H>`).
-    public func sign<S: SignaturePadding>(&self, message: &[uint8], scheme: S) -> Result<Vec<uint8>> {
-        scheme.signWith(self, message)
+    public func sign<S: SignaturePadding>(&self, message: &[uint8], scheme: S) raises Error -> Vec<uint8> {
+        scheme.signWith(self, message)?
     }
 
     /// Decrypts an RSAES-OAEP ciphertext with optional `label`.
-    public func decrypt<H: HashFunction>(&self, ciphertext: &[uint8], _scheme: Oaep<H>, label: &[uint8]) -> Result<Vec<uint8>> {
-        self.core.decryptOaep<H>(ciphertext, label)
+    public func decrypt<H: HashFunction>(&self, ciphertext: &[uint8], _scheme: Oaep<H>, label: &[uint8]) raises Error -> Vec<uint8> {
+        self.core.decryptOaep<H>(ciphertext, label)?
     }
 
     /// Binds `scheme` to this private key, giving a `crypto.Signer`.
@@ -264,15 +259,15 @@ implement PrivateKey {
 }
 
 implement Debug for PrivateKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("rsa.PrivateKey({} bits)", self.core.pubKey.bitLen()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("rsa.PrivateKey({} bits)", self.core.pubKey.bitLen()).asStr())?
     }
 }
 
 implement<S: SignaturePadding> Signer for RsaSigner<S> {
     func algorithm(&self) -> SignatureAlgorithm { self.scheme.algorithm() }
     func publicKeyDer(&self) -> Vec<uint8> { self.key.publicKey().toDer() }
-    func sign(&self, message: &[uint8]) -> Result<Vec<uint8>> {
-        self.scheme.signWith(&self.key, message)
+    func sign(&self, message: &[uint8]) raises Error -> Vec<uint8> {
+        self.scheme.signWith(&self.key, message)?
     }
 }

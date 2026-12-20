@@ -207,23 +207,23 @@ func countBitLen(limbs: &[uint64]) -> uint {
 
 implement Modulus {
     /// Parses an odd modulus `>= 3` from big-endian bytes.
-    internal func fromBeBytes(bytes: &[uint8]) -> Result<Modulus> {
+    internal func fromBeBytes(bytes: &[uint8]) raises Error -> Modulus {
         var start: uint = 0
         while start < bytes.len() && bytes[start] == 0 {
             start += 1
         }
         let trimmed = &bytes[start..bytes.len()]
         if trimmed.len() == 0 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto: zero modulus"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto: zero modulus")
         }
         let nLimbs = (trimmed.len() + 7) / 8
         let limbs = bigBeToLimbs(trimmed, nLimbs)
         if (limbs[0] & 1) == 0 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto: modulus must be odd"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto: modulus must be odd")
         }
         let bitLen = countBitLen(limbs.asSlice())
         if bitLen < 2 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto: modulus too small"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto: modulus too small")
         }
         let byteLen = (bitLen + 7) / 8
         let m0Inv = negModInv64(limbs[0])
@@ -245,7 +245,7 @@ implement Modulus {
             k += 1
         }
 
-        Ok(Modulus { limbs, m0Inv, r, rr, bitLen, byteLen })
+        Modulus { limbs, m0Inv, r, rr, bitLen, byteLen }
     }
 
     internal func toBeBytes(&self) -> Vec<uint8> {
@@ -706,10 +706,7 @@ func isProbablePrime(candBe: &[uint8]) -> bool {
         }
         i += 1
     }
-    let modulus = match Modulus.fromBeBytes(candBe) {
-        Ok(m) => m
-        Err(_) => return false
-    }
+    let modulus = try { Modulus.fromBeBytes(candBe)? } except { return false }
     // Write n - 1 = 2^s * d
     let nMinus1 = bigDecBe(candBe)
     var dLimbs = bigBeToLimbs(nMinus1.asSlice(), modulus.limbs.len())

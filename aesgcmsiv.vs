@@ -7,7 +7,7 @@
 package crypto
 
 import { ByteBuffer } from "bytes"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { blackBox } from "hint"
 
 func reverse16(src: &[uint8]) -> [uint8; 16] {
@@ -86,15 +86,15 @@ implement Aes256GcmSiv {
     public const NONCE_LENGTH: uint = 12
     public const TAG_LENGTH: uint = 16
 
-    public func fromKey(key: &SymmetricKey) -> Result<Aes256GcmSiv> {
-        Aes256GcmSiv.fromBytes(key.exposeSecret())
+    public func fromKey(key: &SymmetricKey) raises Error -> Aes256GcmSiv {
+        Aes256GcmSiv.fromBytes(key.exposeSecret())?
     }
 
-    public func fromBytes(key: &[uint8]) -> Result<Aes256GcmSiv> {
+    public func fromBytes(key: &[uint8]) raises Error -> Aes256GcmSiv {
         if key.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: AES-256-GCM-SIV keys are 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: AES-256-GCM-SIV keys are 32 bytes")
         }
-        Ok(Aes256GcmSiv { keyGenAes: AesCore.new(key) })
+        Aes256GcmSiv { keyGenAes: AesCore.new(key) }
     }
 
     /// Derives `(msgAuthKey[16], msgEncKey[32])` per RFC 8452 §4.
@@ -213,9 +213,9 @@ implement Aes256GcmSiv {
         out
     }
 
-    public func open(&self, nonce: &[uint8; 12], sealed: &[uint8], associatedData: &[uint8]) -> Result<Vec<uint8>> {
+    public func open(&self, nonce: &[uint8; 12], sealed: &[uint8], associatedData: &[uint8]) raises Error -> Vec<uint8> {
         if sealed.len() < 16 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let split = sealed.len() - 16
         var tag: [uint8; 16] = [0; 16]
@@ -230,10 +230,10 @@ implement Aes256GcmSiv {
         zeroize(&mut encKey)
 
         if constantTimeEquals(&expected, &tag) {
-            Ok(pt)
+            pt
         } else {
             zeroize(pt.asMutSlice())
-            Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
     }
 
@@ -247,10 +247,10 @@ implement Aes256GcmSiv {
         zeroize(&mut encKey)
     }
 
-    public func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) -> Result<&a mut [uint8]> {
+    public func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {
         if buffer.len() < 16 {
             zeroize(buffer)
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let split = buffer.len() - 16
         var tag: [uint8; 16] = [0; 16]
@@ -264,10 +264,10 @@ implement Aes256GcmSiv {
         zeroize(&mut encKey)
 
         if constantTimeEquals(&expected, &tag) {
-            Ok(&mut buffer[0..split])
+            &mut buffer[0..split]
         } else {
             zeroize(buffer)
-            Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
     }
 }
@@ -278,27 +278,27 @@ implement Aead for Aes256GcmSiv {
     const TAG_LENGTH: uint = 16
     type Nonce = [uint8; 12]
 
-    func fromKey(key: &SymmetricKey) -> Result<Aes256GcmSiv> {
-        Aes256GcmSiv.fromBytes(key.exposeSecret())
+    func fromKey(key: &SymmetricKey) raises Error -> Aes256GcmSiv {
+        Aes256GcmSiv.fromBytes(key.exposeSecret())?
     }
 
     func seal(&self, nonce: &[uint8; 12], plaintext: &[uint8], associatedData: &[uint8]) -> Vec<uint8> {
         Aes256GcmSiv.seal(self, nonce, plaintext, associatedData)
     }
 
-    func open(&self, nonce: &[uint8; 12], sealed: &[uint8], associatedData: &[uint8]) -> Result<Vec<uint8>> {
-        Aes256GcmSiv.open(self, nonce, sealed, associatedData)
+    func open(&self, nonce: &[uint8; 12], sealed: &[uint8], associatedData: &[uint8]) raises Error -> Vec<uint8> {
+        Aes256GcmSiv.open(self, nonce, sealed, associatedData)?
     }
 
     func sealInPlace(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &mut ByteBuffer) {
         Aes256GcmSiv.sealInPlace(self, nonce, associatedData, buffer)
     }
 
-    func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) -> Result<&a mut [uint8]> {
-        Aes256GcmSiv.openInPlace(self, nonce, associatedData, buffer)
+    func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {
+        Aes256GcmSiv.openInPlace(self, nonce, associatedData, buffer)?
     }
 }
 
 implement Debug for Aes256GcmSiv {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("Aes256GcmSiv(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("Aes256GcmSiv(..)")? }
 }

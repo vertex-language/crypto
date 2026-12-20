@@ -2,7 +2,7 @@
 
 package crypto
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 
 /// HKDF with the hash `H`. Holds the pseudorandom key.
 ///
@@ -31,18 +31,18 @@ implement<H: HashFunction> Hkdf<H> {
 
     /// Starts from a pseudorandom key made earlier, as TLS 1.3 does when it
     /// chains secrets. It must be at least `H.OUTPUT_LENGTH` bytes.
-    public func fromPseudorandomKey(prk: &[uint8]) -> Result<Hkdf<H>> {
+    public func fromPseudorandomKey(prk: &[uint8]) raises Error -> Hkdf<H> {
         if prk.len() < H.OUTPUT_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: HKDF pseudorandom key is too short"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: HKDF pseudorandom key is too short")
         }
-        Ok(Hkdf { mac: Hmac<H>.new(prk) })
+        Hkdf { mac: Hmac<H>.new(prk) }
     }
 
     /// HKDF-Expand: fills `output` with key material bound to `info`.
     /// Fails only when `output` is longer than `255 * H.OUTPUT_LENGTH`.
-    public func expand(&self, info: &[uint8], output: &mut [uint8]) -> Result<()> {
+    public func expand(&self, info: &[uint8], output: &mut [uint8]) raises Error {
         if output.len() > 255 * H.OUTPUT_LENGTH {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: HKDF output is too long"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: HKDF output is too long")
         }
         var previous: [uint8; 64] = [0; 64]
         var previousLength: uint = 0
@@ -67,20 +67,17 @@ implement<H: HashFunction> Hkdf<H> {
             counter = counter.wrappingAdd(1)
         }
         zeroize(&mut previous)
-        Ok(())
     }
 
     /// Extract and expand in one call, returning a `length`-byte key.
-    public func deriveKey(inputKey: &[uint8], salt: &[uint8], info: &[uint8], length: uint) -> Result<SymmetricKey> {
+    public func deriveKey(inputKey: &[uint8], salt: &[uint8], info: &[uint8], length: uint) raises Error -> SymmetricKey {
         if length == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: empty key"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: empty key")
         }
         let hkdf = Hkdf<H>.extract(salt, inputKey)
         var bytes: Vec<uint8> = vec[0; length]
         hkdf.expand(info, bytes.asMutSlice())?
-        let key = SymmetricKey.fromBytes(bytes.asSlice())
-        zeroize(bytes.asMutSlice())
-        key
+        SymmetricKey.fromBytes(SecretVec.new(bytes).exposeSecret())?
     }
 }
 
@@ -89,5 +86,5 @@ implement<H: HashFunction> Clone for Hkdf<H> {
 }
 
 implement<H: HashFunction> Debug for Hkdf<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("Hkdf(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("Hkdf(..)")? }
 }

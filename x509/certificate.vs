@@ -16,12 +16,12 @@
 /// names only, with no fallback to the Common Name.
 package x509
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import { IpAddress, Ipv4Address, Ipv6Address } from "net"
 import { fromUtf8 } from "str"
 import {
     AnyPublicKey, DerReader, SignatureAlgorithm, Sha256, Sha384, Sha512, HashFunction,
-    Result as CryptoResult, encodeHex, pemDecode, pemEncode, sliceToVec,
+    encodeHex, pemDecode, pemEncode, sliceToVec,
 } from "crypto"
 
 // Signature algorithm OIDs (value bytes).
@@ -133,38 +133,33 @@ public struct Certificate {
 
 implement Certificate {
     /// Reads a certificate from DER.
-    public func fromDer(der: &[uint8]) -> Result<Certificate> {
-        match parseCertificate(der) {
-            Ok(c) => Ok(c)
-            Err(e) => Err(e)
-        }
+    public func fromDer(der: &[uint8]) raises Error -> Certificate {
+        parseCertificate(der)?
     }
 
     /// Reads the first `CERTIFICATE` block of a PEM text.
-    public func fromPem(pem: &string) -> Result<Certificate> {
+    public func fromPem(pem: &string) raises Error -> Certificate {
         var all = Certificate.parsePem(pem)?
         if all.isEmpty() {
-            return Err(Error.new(ErrorKind.Malformed, "x509: no CERTIFICATE block in PEM"))
+            raise Error.new(ErrorKind.Malformed, "x509: no CERTIFICATE block in PEM")
         }
-        Ok(all.remove(0))
+        all.remove(0)
     }
 
     /// Reads every `CERTIFICATE` block of a PEM text, in order, such as a
     /// chain file or a root bundle. Other blocks (keys, parameters) are
     /// skipped.
-    public func parsePem(pem: &string) -> Result<Vec<Certificate>> {
+    public func parsePem(pem: &string) raises Error -> Vec<Certificate> {
         var out: Vec<Certificate> = Vec.new()
         for block in pemBlocks(pem) {
-            match pemDecode(block.asStr()) {
-                Ok((label, der)) => {
-                    if label.asStr() == "CERTIFICATE" {
-                        out.push(Certificate.fromDer(der.asSlice())?)
-                    }
-                }
-                Err(_) => return Err(Error.new(ErrorKind.Malformed, "x509: malformed PEM block"))
+            let (label, der) = try { pemDecode(block.asStr())? } except {
+                raise Error.new(ErrorKind.Malformed, "x509: malformed PEM block")
+            }
+            if label.asStr() == "CERTIFICATE" {
+                out.push(Certificate.fromDer(der.asSlice())?)
             }
         }
-        Ok(out)
+        out
     }
 
     /// Like `parsePem`, but skips certificates this version can't read
@@ -240,18 +235,18 @@ implement Certificate {
 
     /// The public key, or `UnsupportedAlgorithm` for a key type or size
     /// this version doesn't read.
-    public func publicKey(&self) -> Result<&AnyPublicKey> {
+    public func publicKey(&self) raises Error -> &AnyPublicKey {
         match &self.publicKey {
-            Some(k) => Ok(k)
-            None => Err(Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported public key"))
+            Some(k) => k
+            None => raise Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported public key")
         }
     }
 
     /// Checks that `issuer`'s key signed this certificate. Doesn't check
     /// that `issuer` may issue: `verifyChain` does.
-    public func checkSignatureFrom(&self, issuer: &Certificate) -> Result<()> {
+    public func checkSignatureFrom(&self, issuer: &Certificate) raises Error {
         let key = issuer.publicKey()?
-        checkSignature(key, self.sigAlg, self.tbs.asSlice(), self.signature.asSlice())
+        checkSignature(key, self.sigAlg, self.tbs.asSlice(), self.signature.asSlice())?
     }
 
     /// Whether the certificate is for `name`: a DNS name (with `*.`
@@ -287,8 +282,8 @@ implement PartialEq for Certificate {
 implement Eq for Certificate {}
 
 implement Debug for Certificate {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("Certificate({})", self.subject()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("Certificate({})", self.subject()).asStr())?
     }
 }
 
@@ -297,6 +292,10 @@ implement Debug for Certificate {
 // ============================================================================
 
 func malformed() -> Error { Error.malformed() }
+
+func utf8(bytes: &[uint8]) raises Error -> &string {
+    try { fromUtf8(bytes)? } except { raise malformed() }
+}
 
 internal func oidIs(oid: &[uint8], want: &[uint8]) -> bool {
     if oid.len() != want.len() {
@@ -312,57 +311,47 @@ internal func oidIs(oid: &[uint8], want: &[uint8]) -> bool {
     true
 }
 
-func lift<T>(r: CryptoResult<T>) -> Result<T> {
-    match r {
-        Ok(v) => Ok(v)
-        Err(_) => Err(malformed())
-    }
-}
-
-func parseCertificate(der: &[uint8]) -> Result<Certificate> {
+func parseCertificate(der: &[uint8]) raises Error -> Certificate {
     var top = DerReader.new(der)
-    var cert = lift(top.readSequence())?
-    lift(top.expectEnd())?
-    let tbs = lift(cert.readRawTlv(0x30))?
-    var sigAlgSeq = lift(cert.readSequence())?
+    var cert = top.readSequence()?
+    top.expectEnd()?
+    let tbs = cert.readRawTlv(0x30)?
+    var sigAlgSeq = cert.readSequence()?
     let sigAlg = parseSigAlg(&mut sigAlgSeq)?
-    let signature = lift(cert.readBitString())?
-    lift(cert.expectEnd())?
+    let signature = cert.readBitString()?
+    cert.expectEnd()?
 
     var outer = DerReader.new(tbs)
-    var t = lift(outer.readSequence())?
+    var t = outer.readSequence()?
     // [0] EXPLICIT version; only v3 certificates have extensions, and v1
     // roots are still around.
     var version: uint64 = 0
-    if let Some(v) = lift(t.readOptional(0xa0))? {
+    if let Some(v) = t.readOptional(0xa0)? {
         var vr = DerReader.new(v)
-        version = lift(vr.readSmallUint())?
+        version = vr.readSmallUint()?
     }
     if version > 2 {
-        return Err(malformed())
+        raise malformed()
     }
-    let serial = lift(t.readTlv(0x02))?
+    let serial = t.readTlv(0x02)?
     if serial.len() == 0 || serial.len() > 21 {
-        return Err(malformed())
+        raise malformed()
     }
-    var innerAlg = lift(t.readSequence())?
+    var innerAlg = t.readSequence()?
     let innerSigAlg = parseSigAlg(&mut innerAlg)?
     if innerSigAlg != sigAlg {
-        return Err(Error.new(ErrorKind.Malformed, "x509: signature algorithms disagree"))
+        raise Error.new(ErrorKind.Malformed, "x509: signature algorithms disagree")
     }
-    let issuerDer = lift(t.readRawTlv(0x30))?
+    let issuerDer = t.readRawTlv(0x30)?
     let issuer = parseName(issuerDer)?
-    var validity = lift(t.readSequence())?
+    var validity = t.readSequence()?
     let notBefore = parseTime(&mut validity)?
     let notAfter = parseTime(&mut validity)?
-    lift(validity.expectEnd())?
-    let subjectDer = lift(t.readRawTlv(0x30))?
+    validity.expectEnd()?
+    let subjectDer = t.readRawTlv(0x30)?
     let subject = parseName(subjectDer)?
-    let spki = lift(t.readRawTlv(0x30))?
-    let publicKey = match AnyPublicKey.fromSpkiDer(spki) {
-        Ok(k) => Some(k)
-        Err(_) => None
-    }
+    let spki = t.readRawTlv(0x30)?
+    let publicKey = AnyPublicKey.fromSpkiDer(spki).ok()
 
     var c = Certificate {
         der: sliceToVec(der),
@@ -391,20 +380,20 @@ func parseCertificate(der: &[uint8]) -> Result<Certificate> {
     }
 
     // issuerUniqueID [1] and subjectUniqueID [2] are obsolete; skip them.
-    let _ = lift(t.readOptional(0x81))?
-    let _ = lift(t.readOptional(0x82))?
-    if let Some(exts) = lift(t.readOptional(0xa3))? {
+    let _ = t.readOptional(0x81)?
+    let _ = t.readOptional(0x82)?
+    if let Some(exts) = t.readOptional(0xa3)? {
         if version != 2 {
-            return Err(malformed())
+            raise malformed()
         }
         parseExtensions(&mut c, exts)?
     }
-    lift(t.expectEnd())?
-    Ok(c)
+    t.expectEnd()?
+    c
 }
 
-func parseSigAlg(seq: &mut DerReader) -> Result<CertSigAlg> {
-    let oid = lift(seq.readOid())?
+func parseSigAlg(seq: &mut DerReader) raises Error -> CertSigAlg {
+    let oid = seq.readOid()?
     let alg = if oidIs(oid, &OID_SHA256_RSA) {
         CertSigAlg.RsaPkcs1Sha256
     } else if oidIs(oid, &OID_SHA384_RSA) {
@@ -420,7 +409,7 @@ func parseSigAlg(seq: &mut DerReader) -> Result<CertSigAlg> {
     } else if oidIs(oid, &OID_ED25519_SIG) {
         CertSigAlg.Ed25519
     } else if oidIs(oid, &OID_RSA_PSS) {
-        return parsePssParams(seq)
+        return parsePssParams(seq)?
     } else {
         CertSigAlg.Unsupported
     }
@@ -430,65 +419,65 @@ func parseSigAlg(seq: &mut DerReader) -> Result<CertSigAlg> {
     match alg {
         CertSigAlg.Unsupported => {
             while !seq.isEmpty() {
-                let _ = lift(seq.readAny())?
+                let _ = seq.readAny()?
             }
         }
         CertSigAlg.RsaPkcs1Sha256 | CertSigAlg.RsaPkcs1Sha384 | CertSigAlg.RsaPkcs1Sha512 => {
             if !seq.isEmpty() {
-                lift(seq.readNull())?
+                seq.readNull()?
             }
         }
         _ => {}
     }
-    lift(seq.expectEnd())?
-    Ok(alg)
+    seq.expectEnd()?
+    alg
 }
 
 /// RSASSA-PSS-params: the hash, MGF1 with the same hash, and a salt as
 /// long as the hash, which is all TLS and the web use.
-func parsePssParams(seq: &mut DerReader) -> Result<CertSigAlg> {
-    var params = lift(seq.readSequence())?
-    lift(seq.expectEnd())?
-    let hashOid = match lift(params.readOptional(0xa0))? {
+func parsePssParams(seq: &mut DerReader) raises Error -> CertSigAlg {
+    var params = seq.readSequence()?
+    seq.expectEnd()?
+    let hashOid = match params.readOptional(0xa0)? {
         Some(body) => {
             var r = DerReader.new(body)
-            var alg = lift(r.readSequence())?
-            sliceToVec(lift(alg.readOid())?)
+            var alg = r.readSequence()?
+            sliceToVec(alg.readOid()?)
         }
-        None => return Ok(CertSigAlg.Unsupported)
+        None => return CertSigAlg.Unsupported
     }
-    let mgf = match lift(params.readOptional(0xa1))? {
+    let mgf = match params.readOptional(0xa1)? {
         Some(body) => sliceToVec(body)
-        None => return Ok(CertSigAlg.Unsupported)
+        None => return CertSigAlg.Unsupported
     }
-    let salt = match lift(params.readOptional(0xa2))? {
+    let salt = match params.readOptional(0xa2)? {
         Some(body) => {
             var r = DerReader.new(body)
-            lift(r.readSmallUint())?
+            r.readSmallUint()?
         }
         None => 20
     }
     var mr = DerReader.new(mgf.asSlice())
-    var mgfSeq = lift(mr.readSequence())?
-    if !oidIs(lift(mgfSeq.readOid())?, &OID_MGF1) {
-        return Ok(CertSigAlg.Unsupported)
+    var mgfSeq = mr.readSequence()?
+    if !oidIs(mgfSeq.readOid()?, &OID_MGF1) {
+        return CertSigAlg.Unsupported
     }
-    var mgfHash = lift(mgfSeq.readSequence())?
-    if !oidIs(lift(mgfHash.readOid())?, hashOid.asSlice()) {
-        return Ok(CertSigAlg.Unsupported)
+    var mgfHash = mgfSeq.readSequence()?
+    if !oidIs(mgfHash.readOid()?, hashOid.asSlice()) {
+        return CertSigAlg.Unsupported
     }
     if oidIs(hashOid.asSlice(), &OID_SHA256) && salt == 32 {
-        Ok(CertSigAlg.RsaPssSha256)
+        CertSigAlg.RsaPssSha256
     } else if oidIs(hashOid.asSlice(), &OID_SHA384) && salt == 48 {
-        Ok(CertSigAlg.RsaPssSha384)
+        CertSigAlg.RsaPssSha384
     } else if oidIs(hashOid.asSlice(), &OID_SHA512) && salt == 64 {
-        Ok(CertSigAlg.RsaPssSha512)
+        CertSigAlg.RsaPssSha512
     } else {
-        Ok(CertSigAlg.Unsupported)
+        CertSigAlg.Unsupported
     }
 }
 
-internal func checkSignature(key: &AnyPublicKey, alg: CertSigAlg, tbs: &[uint8], signature: &[uint8]) -> Result<()> {
+internal func checkSignature(key: &AnyPublicKey, alg: CertSigAlg, tbs: &[uint8], signature: &[uint8]) raises Error {
     let bad = Error.new(ErrorKind.BadSignature, "x509: certificate signature doesn't verify")
     let ok = match alg {
         CertSigAlg.RsaPkcs1Sha256 => key.verify(SignatureAlgorithm.RsaPkcs1Sha256, tbs, signature).isOk()
@@ -502,37 +491,37 @@ internal func checkSignature(key: &AnyPublicKey, alg: CertSigAlg, tbs: &[uint8],
         CertSigAlg.EcdsaSha512 => key.verifyEcdsaDigest(Sha512.hash(tbs).asBytes(), signature)
         CertSigAlg.Ed25519 => key.verify(SignatureAlgorithm.Ed25519, tbs, signature).isOk()
         CertSigAlg.Unsupported => {
-            return Err(Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported signature algorithm"))
+            raise Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported signature algorithm")
         }
     }
-    if ok { Ok(()) } else { Err(bad) }
+    if !ok { raise bad }
 }
 
-func parseExtensions(c: &mut Certificate, body: &[uint8]) -> Result<()> {
+func parseExtensions(c: &mut Certificate, body: &[uint8]) raises Error {
     var outer = DerReader.new(body)
-    var list = lift(outer.readSequence())?
-    lift(outer.expectEnd())?
+    var list = outer.readSequence()?
+    outer.expectEnd()?
     while !list.isEmpty() {
-        var ext = lift(list.readSequence())?
-        let oid = lift(ext.readOid())?
-        let critical = if ext.peekTag() == Some(0x01) { lift(ext.readBool())? } else { false }
-        let value = lift(ext.readOctetString())?
-        lift(ext.expectEnd())?
+        var ext = list.readSequence()?
+        let oid = ext.readOid()?
+        let critical = if ext.peekTag() == Some(0x01) { ext.readBool()? } else { false }
+        let value = ext.readOctetString()?
+        ext.expectEnd()?
         if oidIs(oid, &OID_EXT_BASIC_CONSTRAINTS) {
             var r = DerReader.new(value)
-            var seq = lift(r.readSequence())?
+            var seq = r.readSequence()?
             if seq.peekTag() == Some(0x01) {
-                c.isCa = lift(seq.readBool())?
+                c.isCa = seq.readBool()?
             }
             if seq.peekTag() == Some(0x02) {
-                c.pathLen = Some(lift(seq.readSmallUint())? as uint)
+                c.pathLen = Some(seq.readSmallUint()? as uint)
             }
-            lift(seq.expectEnd())?
+            seq.expectEnd()?
         } else if oidIs(oid, &OID_EXT_KEY_USAGE) {
             var r = DerReader.new(value)
-            let bits = lift(r.readTlv(0x03))?
+            let bits = r.readTlv(0x03)?
             if bits.len() < 2 {
-                return Err(malformed())
+                raise malformed()
             }
             var usage: uint16 = 0
             var i: uint = 0
@@ -545,36 +534,33 @@ func parseExtensions(c: &mut Certificate, body: &[uint8]) -> Result<()> {
             c.keyUsage = Some(usage)
         } else if oidIs(oid, &OID_EXT_EXT_KEY_USAGE) {
             var r = DerReader.new(value)
-            var seq = lift(r.readSequence())?
+            var seq = r.readSequence()?
             var purposes: Vec<Vec<uint8>> = Vec.new()
             while !seq.isEmpty() {
-                purposes.push(sliceToVec(lift(seq.readOid())?))
+                purposes.push(sliceToVec(seq.readOid()?))
             }
             c.extKeyUsage = Some(purposes)
         } else if oidIs(oid, &OID_EXT_SAN) {
             var r = DerReader.new(value)
-            var seq = lift(r.readSequence())?
+            var seq = r.readSequence()?
             while !seq.isEmpty() {
-                let (tag, name) = lift(seq.readAny())?
+                let (tag, name) = seq.readAny()?
                 if tag == 0x82 {
-                    match fromUtf8(name) {
-                        Ok(s) => c.dnsNames.push(s.toAsciiLowercase())
-                        Err(_) => return Err(malformed())
-                    }
+                    c.dnsNames.push(utf8(name)?.toAsciiLowercase())
                 } else if tag == 0x87 {
                     match ipFromBytes(name) {
                         Some(ip) => c.ipAddresses.push(ip)
-                        None => return Err(malformed())
+                        None => raise malformed()
                     }
                 }
             }
         } else if oidIs(oid, &OID_EXT_NAME_CONSTRAINTS) {
             var r = DerReader.new(value)
-            var seq = lift(r.readSequence())?
-            if let Some(p) = lift(seq.readOptional(0xa0))? {
+            var seq = r.readSequence()?
+            if let Some(p) = seq.readOptional(0xa0)? {
                 c.permitted = parseSubtrees(p)?
             }
-            if let Some(x) = lift(seq.readOptional(0xa1))? {
+            if let Some(x) = seq.readOptional(0xa1)? {
                 c.excluded = parseSubtrees(x)?
             }
         } else if oidIs(oid, &OID_EXT_SKID) || oidIs(oid, &OID_EXT_AKID) || oidIs(oid, &OID_EXT_CERT_POLICIES) {
@@ -583,20 +569,16 @@ func parseExtensions(c: &mut Certificate, body: &[uint8]) -> Result<()> {
             c.unknownCritical = true
         }
     }
-    Ok(())
 }
 
-func parseSubtrees(body: &[uint8]) -> Result<Vec<Subtree>> {
+func parseSubtrees(body: &[uint8]) raises Error -> Vec<Subtree> {
     var r = DerReader.new(body)
     var out: Vec<Subtree> = Vec.new()
     while !r.isEmpty() {
-        var subtree = lift(r.readSequence())?
-        let (tag, base) = lift(subtree.readAny())?
+        var subtree = r.readSequence()?
+        let (tag, base) = subtree.readAny()?
         if tag == 0x82 {
-            match fromUtf8(base) {
-                Ok(s) => out.push(Subtree.Dns(s.toAsciiLowercase()))
-                Err(_) => return Err(malformed())
-            }
+            out.push(Subtree.Dns(utf8(base)?.toAsciiLowercase()))
         } else if tag == 0x87 && (base.len() == 8 || base.len() == 32) {
             let half = base.len() / 2
             out.push(Subtree.Ip { address: sliceToVec(&base[0..half]), mask: sliceToVec(&base[half..base.len()]) })
@@ -604,7 +586,7 @@ func parseSubtrees(body: &[uint8]) -> Result<Vec<Subtree>> {
             out.push(Subtree.Other)
         }
     }
-    Ok(out)
+    out
 }
 
 internal func ipFromBytes(b: &[uint8]) -> Option<IpAddress> {
@@ -660,36 +642,33 @@ func attributeLabel(oid: &[uint8]) -> string {
     format("OID.{}", encodeHex(oid))
 }
 
-func parseName(der: &[uint8]) -> Result<Vec<NameAttribute>> {
+func parseName(der: &[uint8]) raises Error -> Vec<NameAttribute> {
     var top = DerReader.new(der)
-    var rdns = lift(top.readSequence())?
+    var rdns = top.readSequence()?
     var out: Vec<NameAttribute> = Vec.new()
     while !rdns.isEmpty() {
-        var set = DerReader.new(lift(rdns.readTlv(0x31))?)
+        var set = DerReader.new(rdns.readTlv(0x31)?)
         while !set.isEmpty() {
-            var atv = lift(set.readSequence())?
-            let oid = lift(atv.readOid())?
-            let (tag, raw) = lift(atv.readAny())?
+            var atv = set.readSequence()?
+            let oid = atv.readOid()?
+            let (tag, raw) = atv.readAny()?
             let value = decodeDirectoryString(tag, raw)?
             out.push(NameAttribute { label: attributeLabel(oid), value })
         }
     }
-    Ok(out)
+    out
 }
 
-func decodeDirectoryString(tag: uint8, raw: &[uint8]) -> Result<string> {
+func decodeDirectoryString(tag: uint8, raw: &[uint8]) raises Error -> string {
     match tag {
         // UTF8String, PrintableString, TeletexString (read as Latin-1-ish
         // bytes), IA5String, VisibleString
-        0x0c | 0x13 | 0x16 | 0x1a => match fromUtf8(raw) {
-            Ok(s) => Ok(s.toString())
-            Err(_) => Err(malformed())
-        }
-        0x14 => Ok(string.fromUtf8Lossy(raw).intoOwned())
+        0x0c | 0x13 | 0x16 | 0x1a => utf8(raw)?.toString()
+        0x14 => string.fromUtf8Lossy(raw).intoOwned()
         // BMPString: UTF-16BE
         0x1e => {
             if raw.len() % 2 != 0 {
-                return Err(malformed())
+                raise malformed()
             }
             var units: Vec<uint16> = Vec.new()
             var i: uint = 0
@@ -697,9 +676,9 @@ func decodeDirectoryString(tag: uint8, raw: &[uint8]) -> Result<string> {
                 units.push(((raw[i] as uint16) << 8) | (raw[i + 1] as uint16))
                 i += 2
             }
-            Ok(string.fromUtf16Lossy(units.asSlice()))
+            string.fromUtf16Lossy(units.asSlice())
         }
-        _ => Ok(format("#{}", encodeHex(raw)))
+        _ => format("#{}", encodeHex(raw))
     }
 }
 
@@ -720,12 +699,9 @@ func formatName(attrs: &Vec<NameAttribute>) -> string {
 // Times
 // ============================================================================
 
-func parseTime(r: &mut DerReader) -> Result<int64> {
-    let (tag, raw) = lift(r.readAny())?
-    let text = match fromUtf8(raw) {
-        Ok(s) => s
-        Err(_) => return Err(malformed())
-    }
+func parseTime(r: &mut DerReader) raises Error -> int64 {
+    let (tag, raw) = r.readAny()?
+    let text = utf8(raw)?
     let b = text.asBytes()
     // UTCTime YYMMDDHHMMSSZ, GeneralizedTime YYYYMMDDHHMMSSZ: always UTC
     // and with seconds, as RFC 5280 requires.
@@ -735,10 +711,10 @@ func parseTime(r: &mut DerReader) -> Result<int64> {
     } else if tag == 0x18 && b.len() == 15 {
         (digits(b, 0, 4)?, 4)
     } else {
-        return Err(malformed())
+        raise malformed()
     }
     if b[b.len() - 1] != 0x5a {
-        return Err(malformed())
+        raise malformed()
     }
     let month = digits(b, rest, 2)?
     let day = digits(b, rest + 2, 2)?
@@ -746,23 +722,23 @@ func parseTime(r: &mut DerReader) -> Result<int64> {
     let minute = digits(b, rest + 6, 2)?
     let second = digits(b, rest + 8, 2)?
     if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60 {
-        return Err(malformed())
+        raise malformed()
     }
-    Ok(daysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second)
+    daysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
 }
 
-func digits(b: &[uint8], at: uint, n: uint) -> Result<int64> {
+func digits(b: &[uint8], at: uint, n: uint) raises Error -> int64 {
     var v: int64 = 0
     var i: uint = 0
     while i < n {
         let c = b[at + i]
         if c < 0x30 || c > 0x39 {
-            return Err(malformed())
+            raise malformed()
         }
         v = v * 10 + ((c - 0x30) as int64)
         i += 1
     }
-    Ok(v)
+    v
 }
 
 /// Days from 1970-01-01 to the given date (proleptic Gregorian).

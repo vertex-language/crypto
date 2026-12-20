@@ -2,9 +2,10 @@
 
 package x509
 
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 import { Error as CoreError } from "error"
 import { Result as CoreResult } from "result"
+import crypto from "crypto"
 
 /// Why a certificate couldn't be read or trusted.
 @derive(Clone, Copy, PartialEq, Eq, Debug)
@@ -58,18 +59,24 @@ implement Error {
 }
 
 implement Display for Error {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.message)
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.message)?
     }
 }
 
 implement Debug for Error {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         f.debugStruct("Error")
             .field("kind", &self.kind)
             .field("message", &self.message)
-            .finish()
+            .finish()?
     }
 }
 
 implement CoreError for Error {}
+
+/// An error of `crypto`'s DER, PEM and key readers: the certificate is
+/// malformed.
+implement From<crypto.Error> for Error {
+    func from(_: crypto.Error) -> Error { Error.malformed() }
+}

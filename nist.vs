@@ -844,39 +844,39 @@ internal func nistValidatePoint(fieldSize: uint, uncompressed: &[uint8]) -> bool
     }
 }
 
-internal func nistEcdh(fieldSize: uint, scalarBe: &[uint8], peerUncompressed: &[uint8]) -> Result<Vec<uint8>> {
+internal func nistEcdh(fieldSize: uint, scalarBe: &[uint8], peerUncompressed: &[uint8]) raises Error -> Vec<uint8> {
     if fieldSize == 32 {
         let s = p256Spec()
         let peer = match ptFromUncompressed(&s, peerUncompressed) {
             Some(p) => p
-            None => return Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point"))
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point")
         }
         let shared = ptScalarMult(&s, &peer, scalarBe)
         match ptToAffine(&s, &shared) {
-            Some((x, _)) => Ok(limbsToBeBytes(&x, 32))
-            None => Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity"))
+            Some((x, _)) => limbsToBeBytes(&x, 32)
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity")
         }
     } else if fieldSize == 48 {
         let s = p384Spec()
         let peer = match ptFromUncompressed(&s, peerUncompressed) {
             Some(p) => p
-            None => return Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point"))
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point")
         }
         let shared = ptScalarMult(&s, &peer, scalarBe)
         match ptToAffine(&s, &shared) {
-            Some((x, _)) => Ok(limbsToBeBytes(&x, 48))
-            None => Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity"))
+            Some((x, _)) => limbsToBeBytes(&x, 48)
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity")
         }
     } else {
         let s = p521Spec()
         let peer = match ptFromUncompressed(&s, peerUncompressed) {
             Some(p) => p
-            None => return Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point"))
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: invalid peer point")
         }
         let shared = ptScalarMult(&s, &peer, scalarBe)
         match ptToAffine(&s, &shared) {
-            Some((x, _)) => Ok(limbsToBeBytes(&x, 66))
-            None => Err(Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity"))
+            Some((x, _)) => limbsToBeBytes(&x, 66)
+            None => raise Error.new(ErrorKind.InvalidKey, "crypto/ecdh: shared point is at infinity")
         }
     }
 }

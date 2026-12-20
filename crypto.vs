@@ -7,7 +7,7 @@
 /// - The verbs are the ones every modern library shares: `hash`,
 ///   `update`/`finalize`, `sign`/`verify`, `seal`/`open`, `extract`/`expand`.
 /// - Secrets zero themselves on drop and never print; digest and tag
-///   comparison is constant time; `verify` and `open` return `Result`.
+///   comparison is constant time; `verify` and `open` raise an error.
 ///
 /// ```vertex
 /// import { Sha256, Hmac } from "crypto"

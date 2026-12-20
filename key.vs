@@ -2,7 +2,7 @@
 
 package crypto
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import random from "random"
 
 /// A secret key for MACs and AEADs.
@@ -18,22 +18,22 @@ public struct SymmetricKey {
 
 implement SymmetricKey {
     /// Copies `bytes` into a new key. Empty keys are `InvalidLength`.
-    public func fromBytes(bytes: &[uint8]) -> Result<SymmetricKey> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> SymmetricKey {
         if bytes.len() == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: empty key"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: empty key")
         }
-        Ok(SymmetricKey { bytes: sliceToVec(bytes) })
+        SymmetricKey { bytes: sliceToVec(bytes) }
     }
 
     /// A new random key of `length` bytes from the OS generator, e.g. 32
     /// for ChaCha20-Poly1305 or AES-256-GCM. Zero is `InvalidLength`.
-    public func generate(length: uint) -> Result<SymmetricKey> {
+    public func generate(length: uint) raises Error -> SymmetricKey {
         if length == 0 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto: empty key"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto: empty key")
         }
         var bytes: Vec<uint8> = vec[0; length]
         random.fill(bytes.asMutSlice())
-        Ok(SymmetricKey { bytes })
+        SymmetricKey { bytes }
     }
 
     /// The key length in bytes.
@@ -58,8 +58,8 @@ implement PartialEq for SymmetricKey {
 implement Eq for SymmetricKey {}
 
 implement Debug for SymmetricKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("SymmetricKey({} bytes)", self.bytes.len()).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("SymmetricKey({} bytes)", self.bytes.len()).asStr())?
     }
 }
 

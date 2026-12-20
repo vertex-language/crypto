@@ -4,7 +4,7 @@
 
 package crypto
 
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 
 /// A public key parsed from SubjectPublicKeyInfo DER: Ed25519, ECDSA over
 /// P-256, P-384 or P-521, or RSA (at least 2048 bits).
@@ -29,7 +29,7 @@ implement AnyPublicKey {
     /// Parses SubjectPublicKeyInfo DER (`PUBLIC KEY` PEM's contents, or a
     /// certificate's key). X25519 keys aren't signing keys and are
     /// `Unsupported`.
-    public func fromSpkiDer(der: &[uint8]) -> Result<AnyPublicKey> {
+    public func fromSpkiDer(der: &[uint8]) raises Error -> AnyPublicKey {
         var top = DerReader.new(der)
         var spki = top.readSequence()?
         top.expectEnd()?
@@ -39,31 +39,31 @@ implement AnyPublicKey {
             let raw = decodeSpkiSimple(der, &OID_ED25519, 32)?
             var bytes: [uint8; 32] = [0; 32]
             copyInto(&mut bytes, raw.asSlice())
-            return Ok(AnyPublicKey { kind: AnyPublicKind.Ed25519 { bytes } })
+            return AnyPublicKey { kind: AnyPublicKind.Ed25519 { bytes } }
         }
         if constantTimeEquals(oid, &OID_EC_PUBLIC_KEY) {
             let curve = alg.readOid()?
             let fieldSize = match fieldSizeForCurveOid(curve) {
                 Some(n) => n
-                None => return Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve"))
+                None => raise Error.new(ErrorKind.Unsupported, "crypto: unsupported EC curve")
             }
             let point = decodeEcSpki(der, fieldSize)?
-            return Ok(AnyPublicKey { kind: AnyPublicKind.Ecdsa { fieldSize, point } })
+            return AnyPublicKey { kind: AnyPublicKind.Ecdsa { fieldSize, point } }
         }
         if constantTimeEquals(oid, &OID_RSA_ENCRYPTION) {
             let core = RsaPublicCore.fromSpkiDer(der)?
-            return Ok(AnyPublicKey { kind: AnyPublicKind.Rsa { core } })
+            return AnyPublicKey { kind: AnyPublicKind.Rsa { core } }
         }
-        Err(Error.new(ErrorKind.Unsupported, "crypto: unsupported public key algorithm"))
+        raise Error.new(ErrorKind.Unsupported, "crypto: unsupported public key algorithm")
     }
 
     /// Parses PEM `PUBLIC KEY`.
-    public func fromPem(pem: &string) -> Result<AnyPublicKey> {
+    public func fromPem(pem: &string) raises Error -> AnyPublicKey {
         let (label, der) = pemDecode(pem)?
         if label.asStr() != "PUBLIC KEY" {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto: expected PUBLIC KEY PEM"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto: expected PUBLIC KEY PEM")
         }
-        AnyPublicKey.fromSpkiDer(der.asSlice())
+        AnyPublicKey.fromSpkiDer(der.asSlice())?
     }
 
     /// Encodes the key as SubjectPublicKeyInfo DER.
@@ -108,23 +108,23 @@ implement AnyPublicKey {
     /// Checks `signature` over `message` with `algorithm`. ECDSA signatures
     /// are DER, as in TLS and X.509. Any failure, including a scheme that
     /// doesn't fit the key, is `VerificationFailed`.
-    public func verify(&self, algorithm: SignatureAlgorithm, message: &[uint8], signature: &[uint8]) -> Result<()> {
+    public func verify(&self, algorithm: SignatureAlgorithm, message: &[uint8], signature: &[uint8]) raises Error {
         if !self.supports(algorithm) {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         match &self.kind {
             AnyPublicKind.Ed25519 { bytes } => {
                 if signature.len() != 64 {
-                    return Err(Error.verificationFailed())
+                    raise Error.verificationFailed()
                 }
                 var sig: [uint8; 64] = [0; 64]
                 copyInto(&mut sig, signature)
-                if ed25519VerifyRaw(bytes, message, &sig) { Ok(()) } else { Err(Error.verificationFailed()) }
+                if !ed25519VerifyRaw(bytes, message, &sig) { raise Error.verificationFailed() }
             }
             AnyPublicKind.Ecdsa { fieldSize, point } => {
                 let (r, s) = match decodeEcdsaDer(signature, *fieldSize) {
                     Some(rs) => rs
-                    None => return Err(Error.verificationFailed())
+                    None => raise Error.verificationFailed()
                 }
                 let ok = match algorithm {
                     SignatureAlgorithm.EcdsaP256Sha256 => {
@@ -140,10 +140,10 @@ implement AnyPublicKey {
                         nistEcdsaVerify(66, point.asSlice(), d.asBytes(), r.asSlice(), s.asSlice())
                     }
                 }
-                if ok { Ok(()) } else { Err(Error.verificationFailed()) }
+                if !ok { raise Error.verificationFailed() }
             }
             AnyPublicKind.Rsa { core } => {
-                let res = match algorithm {
+                let verified = match algorithm {
                     SignatureAlgorithm.RsaPkcs1Sha256 => core.verifyPkcs1v15<Sha256>(message, signature)
                     SignatureAlgorithm.RsaPkcs1Sha384 => core.verifyPkcs1v15<Sha384>(message, signature)
                     SignatureAlgorithm.RsaPkcs1Sha512 => core.verifyPkcs1v15<Sha512>(message, signature)
@@ -151,10 +151,7 @@ implement AnyPublicKey {
                     SignatureAlgorithm.RsaPssSha384 => core.verifyPss<Sha384>(message, signature)
                     _ => core.verifyPss<Sha512>(message, signature)
                 }
-                match res {
-                    Ok(()) => Ok(())
-                    Err(_) => Err(Error.verificationFailed())
-                }
+                try { verified? } except { raise Error.verificationFailed() }
             }
         }
     }
@@ -186,21 +183,12 @@ implement AnyPublicKey {
 /// `SEQUENCE { INTEGER r, INTEGER s }`, each left-padded to `fieldSize`.
 func decodeEcdsaDer(der: &[uint8], fieldSize: uint) -> Option<(Vec<uint8>, Vec<uint8>)> {
     var top = DerReader.new(der)
-    var seq = match top.readSequence() {
-        Ok(s) => s
-        Err(_) => return None
-    }
+    var seq = try { top.readSequence()? } except { return None }
     if top.expectEnd().isErr() {
         return None
     }
-    let r = match seq.readNonNegativeInt() {
-        Ok(v) => v
-        Err(_) => return None
-    }
-    let s = match seq.readNonNegativeInt() {
-        Ok(v) => v
-        Err(_) => return None
-    }
+    let r = try { seq.readNonNegativeInt()? } except { return None }
+    let s = try { seq.readNonNegativeInt()? } except { return None }
     if seq.expectEnd().isErr() || r.len() > fieldSize || s.len() > fieldSize {
         return None
     }
@@ -219,14 +207,14 @@ func leftPad(bytes: &[uint8], width: uint) -> Vec<uint8> {
 }
 
 implement Debug for AnyPublicKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
+    func fmt(&self, f: &mut Formatter) raises FmtError {
         match &self.kind {
-            AnyPublicKind.Ed25519 { .. } => f.writeStr("AnyPublicKey(Ed25519)")
+            AnyPublicKind.Ed25519 { .. } => f.writeStr("AnyPublicKey(Ed25519)")?
             AnyPublicKind.Ecdsa { fieldSize, .. } => {
                 let curve = if *fieldSize == 32 { "P-256" } else if *fieldSize == 48 { "P-384" } else { "P-521" }
-                f.writeStr(format("AnyPublicKey(ECDSA {curve})").asStr())
+                f.writeStr(format("AnyPublicKey(ECDSA {curve})").asStr())?
             }
-            AnyPublicKind.Rsa { core } => f.writeStr(format("AnyPublicKey(RSA {} bits)", core.bitLen()).asStr())
+            AnyPublicKind.Rsa { core } => f.writeStr(format("AnyPublicKey(RSA {} bits)", core.bitLen()).asStr())?
         }
     }
 }

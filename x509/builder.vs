@@ -114,16 +114,16 @@ implement CertificateBuilder {
     }
 
     /// Signs the certificate with its own key.
-    public func selfSigned<S: Signer>(&self, key: &S) -> Result<Certificate> {
+    public func selfSigned<S: Signer>(&self, key: &S) raises Error -> Certificate {
         let subject = self.subjectName()
-        self.sign(subject.asSlice(), key.publicKeyDer().asSlice(), subject.asSlice(), key)
+        self.sign(subject.asSlice(), key.publicKeyDer().asSlice(), subject.asSlice(), key)?
     }
 
     /// Signs a certificate for `subjectKey` (SubjectPublicKeyInfo DER, as
     /// `Signer.publicKeyDer` gives) with `issuer`'s key.
-    public func signedBy<S: Signer>(&self, subjectKey: &[uint8], issuer: &Certificate, issuerKey: &S) -> Result<Certificate> {
+    public func signedBy<S: Signer>(&self, subjectKey: &[uint8], issuer: &Certificate, issuerKey: &S) raises Error -> Certificate {
         let subject = self.subjectName()
-        self.sign(subject.asSlice(), subjectKey, issuer.subjectDer(), issuerKey)
+        self.sign(subject.asSlice(), subjectKey, issuer.subjectDer(), issuerKey)?
     }
 
     func subjectName(&self) -> Vec<uint8> {
@@ -135,7 +135,7 @@ implement CertificateBuilder {
         derSequence(rdns.asSlice())
     }
 
-    func sign<S: Signer>(&self, subject: &[uint8], spki: &[uint8], issuer: &[uint8], key: &S) -> Result<Certificate> {
+    func sign<S: Signer>(&self, subject: &[uint8], spki: &[uint8], issuer: &[uint8], key: &S) raises Error -> Certificate {
         let alg = signatureAlgorithmDer(key.algorithm())?
         let now = nowSecs()
         let notBefore = self.notBefore.unwrapOr(now - 3600)
@@ -167,15 +167,16 @@ implement CertificateBuilder {
         tbs.extendFromSlice(derWrap(0xa3, derSequence(self.extensions(spki).asSlice()).asSlice()).asSlice())
         let tbsDer = derSequence(tbs.asSlice())
 
-        let signature = match key.sign(tbsDer.asSlice()) {
-            Ok(s) => s
-            Err(_) => return Err(Error.new(ErrorKind.BadSignature, "x509: signing the certificate failed"))
+        let signature = try {
+            key.sign(tbsDer.asSlice())?
+        } except {
+            raise Error.new(ErrorKind.BadSignature, "x509: signing the certificate failed")
         }
         var cert: Vec<uint8> = Vec.new()
         cert.extendFromSlice(tbsDer.asSlice())
         cert.extendFromSlice(alg.asSlice())
         cert.extendFromSlice(derBitString(signature.asSlice()).asSlice())
-        Certificate.fromDer(derSequence(cert.asSlice()).asSlice())
+        Certificate.fromDer(derSequence(cert.asSlice()).asSlice())?
     }
 
     func extensions(&self, spki: &[uint8]) -> Vec<uint8> {
@@ -237,7 +238,7 @@ func extension(oid: &[uint8], critical: bool, value: &[uint8]) -> Vec<uint8> {
     derSequence(body.asSlice())
 }
 
-func signatureAlgorithmDer(alg: SignatureAlgorithm) -> Result<Vec<uint8>> {
+func signatureAlgorithmDer(alg: SignatureAlgorithm) raises Error -> Vec<uint8> {
     let unsupported = Error.new(ErrorKind.UnsupportedAlgorithm, "x509: can't issue with this signature algorithm")
     var body: Vec<uint8> = Vec.new()
     match alg {
@@ -257,9 +258,9 @@ func signatureAlgorithmDer(alg: SignatureAlgorithm) -> Result<Vec<uint8>> {
             body.extendFromSlice(derOid(&OID_SHA512_RSA).asSlice())
             body.extendFromSlice(derNull().asSlice())
         }
-        _ => return Err(unsupported)
+        _ => raise unsupported
     }
-    Ok(derSequence(body.asSlice()))
+    derSequence(body.asSlice())
 }
 
 /// UTCTime through 2049, GeneralizedTime after, as RFC 5280 asks.

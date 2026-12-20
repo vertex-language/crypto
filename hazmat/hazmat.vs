@@ -8,11 +8,11 @@
 package hazmat
 
 import {
-    Aead, AesCore, ChaCha20 as RawChaCha20, Ghash as RawGhash, Poly1305 as RawPoly1305,
-    Error, ErrorKind, Result, SymmetricKey, hChaCha20, zeroize, copyInto,
+    Aead, AesCore, ChaCha20 as RawChaCha20, Ghash as RawGhash, Poly1305 as RawPoly1305, Error,
+    ErrorKind, SymmetricKey, hChaCha20, zeroize, copyInto,
 } from "crypto"
 import { ByteBuffer } from "bytes"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 
 /// Raw AES-128 block encryption (one 16-byte block). For QUIC header
 /// protection and custom constructions only — never use directly as ECB.
@@ -24,15 +24,15 @@ implement Aes128 {
     public const KEY_LENGTH: uint = 16
     public const BLOCK_LENGTH: uint = 16
 
-    public func fromKey(key: &SymmetricKey) -> Result<Aes128> {
-        Aes128.fromBytes(key.exposeSecret())
+    public func fromKey(key: &SymmetricKey) raises Error -> Aes128 {
+        Aes128.fromBytes(key.exposeSecret())?
     }
 
-    public func fromBytes(key: &[uint8]) -> Result<Aes128> {
+    public func fromBytes(key: &[uint8]) raises Error -> Aes128 {
         if key.len() != 16 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/hazmat: AES-128 keys are 16 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/hazmat: AES-128 keys are 16 bytes")
         }
-        Ok(Aes128 { core: AesCore.new(key) })
+        Aes128 { core: AesCore.new(key) }
     }
 
     /// Encrypts one 16-byte block in place.
@@ -47,7 +47,7 @@ implement Aes128 {
 }
 
 implement Debug for Aes128 {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hazmat.Aes128(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hazmat.Aes128(..)")? }
 }
 
 /// Raw AES-256 block encryption (one 16-byte block).
@@ -59,15 +59,15 @@ implement Aes256 {
     public const KEY_LENGTH: uint = 32
     public const BLOCK_LENGTH: uint = 16
 
-    public func fromKey(key: &SymmetricKey) -> Result<Aes256> {
-        Aes256.fromBytes(key.exposeSecret())
+    public func fromKey(key: &SymmetricKey) raises Error -> Aes256 {
+        Aes256.fromBytes(key.exposeSecret())?
     }
 
-    public func fromBytes(key: &[uint8]) -> Result<Aes256> {
+    public func fromBytes(key: &[uint8]) raises Error -> Aes256 {
         if key.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/hazmat: AES-256 keys are 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/hazmat: AES-256 keys are 32 bytes")
         }
-        Ok(Aes256 { core: AesCore.new(key) })
+        Aes256 { core: AesCore.new(key) }
     }
 
     /// Encrypts one 16-byte block in place.
@@ -82,7 +82,7 @@ implement Aes256 {
 }
 
 implement Debug for Aes256 {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hazmat.Aes256(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hazmat.Aes256(..)")? }
 }
 
 /// Raw ChaCha20 stream cipher (RFC 8439 section 2.4), unauthenticated.
@@ -127,7 +127,7 @@ implement ChaCha20 {
 }
 
 implement Debug for ChaCha20 {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hazmat.ChaCha20(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hazmat.ChaCha20(..)")? }
 }
 
 implement Drop for ChaCha20 {
@@ -161,7 +161,7 @@ implement Poly1305 {
 }
 
 implement Debug for Poly1305 {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hazmat.Poly1305(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hazmat.Poly1305(..)")? }
 }
 
 /// Raw GHASH universal hash over GF(2^128) (NIST SP 800-38D section 6.4).
@@ -188,7 +188,7 @@ implement Ghash {
 }
 
 implement Debug for Ghash {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("hazmat.Ghash(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("hazmat.Ghash(..)")? }
 }
 
 /// Encrypts `buffer` in place using `aead` and returns the detached tag.
@@ -217,24 +217,21 @@ public func aeadOpenDetached<A: Aead>(
     associatedData: &[uint8],
     buffer: &mut [uint8],
     tag: &[uint8],
-) -> Result<()> {
+) raises Error {
     if tag.len() != A.TAG_LENGTH {
         zeroize(buffer)
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     var combined: Vec<uint8> = Vec.withCapacity(buffer.len() + tag.len())
     combined.extendFromSlice(buffer)
     combined.extendFromSlice(tag)
-    match aead.openInPlace(nonce, associatedData, combined.asMutSlice()) {
-        Ok(pt) => {
-            copyInto(buffer, pt)
-            zeroize(combined.asMutSlice())
-            Ok(())
-        }
-        Err(e) => {
-            zeroize(buffer)
-            zeroize(combined.asMutSlice())
-            Err(e)
-        }
+    try {
+        let plaintext = aead.openInPlace(nonce, associatedData, combined.asMutSlice())?
+        copyInto(buffer, plaintext)
+    } except e {
+        zeroize(buffer)
+        zeroize(combined.asMutSlice())
+        raise e
     }
+    zeroize(combined.asMutSlice())
 }

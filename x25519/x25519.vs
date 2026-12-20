@@ -6,13 +6,12 @@
 package x25519
 
 import hex from "encoding/hex"
-import { Debug, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Formatter, Error as FmtError } from "fmt"
 import random from "random"
 import {
-    Error, ErrorKind, OID_X25519, Result, SecretBytes, SecretString,
-    SecretVec, SharedSecret, constantTimeEquals, copyInto, decodePkcs8Simple,
-    decodeSpkiSimple, encodePkcs8Simple, encodeSpkiSimple, pemDecode,
-    pemEncode, x25519ScalarMult, zeroize,
+    Error, ErrorKind, OID_X25519, SecretBytes, SecretString, SecretVec, SharedSecret,
+    constantTimeEquals, copyInto, decodePkcs8Simple, decodeSpkiSimple, encodePkcs8Simple,
+    encodeSpkiSimple, pemDecode, pemDecodeSecret, pemEncode, x25519ScalarMult, zeroize,
 } from "crypto"
 
 const BASEPOINT: [uint8; 32] = [
@@ -40,13 +39,13 @@ implement PrivateKey {
     }
 
     /// Loads a 32-byte private key.
-    public func fromBytes(bytes: &[uint8]) -> Result<PrivateKey> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PrivateKey {
         if bytes.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/x25519: private key must be 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/x25519: private key must be 32 bytes")
         }
         var buf: [uint8; 32] = [0; 32]
         copyInto(&mut buf, bytes)
-        Ok(PrivateKey { bytes: buf })
+        PrivateKey { bytes: buf }
     }
 
     /// Exports the 32-byte private key inside a zeroizing `SecretBytes`.
@@ -55,23 +54,18 @@ implement PrivateKey {
     }
 
     /// Parses a PKCS #8 DER X25519 private key (RFC 8410).
-    public func fromDer(der: &[uint8]) -> Result<PrivateKey> {
-        var raw = decodePkcs8Simple(der, &OID_X25519, 32)?
-        let res = PrivateKey.fromBytes(raw.asSlice())
-        zeroize(raw.asMutSlice())
-        res
+    public func fromDer(der: &[uint8]) raises Error -> PrivateKey {
+        let raw = SecretVec.new(decodePkcs8Simple(der, &OID_X25519, 32)?)
+        PrivateKey.fromBytes(raw.exposeSecret())?
     }
 
     /// Parses a PKCS #8 `PRIVATE KEY` PEM X25519 private key.
-    public func fromPem(pem: &string) -> Result<PrivateKey> {
-        let (label, var der) = pemDecode(pem)?
-        let res = if label.asStr() == "PRIVATE KEY" {
-            PrivateKey.fromDer(der.asSlice())
-        } else {
-            Err(Error.new(ErrorKind.InvalidEncoding, "crypto/x25519: expected PRIVATE KEY PEM"))
+    public func fromPem(pem: &string) raises Error -> PrivateKey {
+        let (label, der) = pemDecodeSecret(pem)?
+        if label.asStr() != "PRIVATE KEY" {
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/x25519: expected PRIVATE KEY PEM")
         }
-        zeroize(der.asMutSlice())
-        res
+        PrivateKey.fromDer(der.exposeSecret())?
     }
 
     /// Exports as PKCS #8 DER inside a zeroizing `SecretVec`.
@@ -96,22 +90,22 @@ implement PrivateKey {
     ///
     /// Fails with `InvalidKey` if the output is all zeros (a low-order peer
     /// key; RFC 7748 section 6.1, RFC 8446 section 7.4.2).
-    public func sharedSecret(&self, peer: &PublicKey) -> Result<SharedSecret> {
+    public func sharedSecret(&self, peer: &PublicKey) raises Error -> SharedSecret {
         var out = x25519ScalarMult(&self.bytes, &peer.bytes)
         let zeros: [uint8; 32] = [0; 32]
         if constantTimeEquals(&out, &zeros) {
             zeroize(&mut out)
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/x25519: low-order public key"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/x25519: low-order public key")
         }
         let secret = SharedSecret.fromSlice(&out)
         zeroize(&mut out)
-        Ok(secret)
+        secret
     }
 }
 
 implement Debug for PrivateKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr("x25519.PrivateKey(..)")
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr("x25519.PrivateKey(..)")?
     }
 }
 
@@ -123,13 +117,13 @@ implement Drop for PrivateKey {
 
 implement PublicKey {
     /// Loads a 32-byte X25519 public key.
-    public func fromBytes(bytes: &[uint8]) -> Result<PublicKey> {
+    public func fromBytes(bytes: &[uint8]) raises Error -> PublicKey {
         if bytes.len() != 32 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/x25519: public key must be 32 bytes"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/x25519: public key must be 32 bytes")
         }
         var buf: [uint8; 32] = [0; 32]
         copyInto(&mut buf, bytes)
-        Ok(PublicKey { bytes: buf })
+        PublicKey { bytes: buf }
     }
 
     /// The 32-byte encoded public key.
@@ -138,18 +132,18 @@ implement PublicKey {
     }
 
     /// Parses a SubjectPublicKeyInfo DER X25519 public key (RFC 8410).
-    public func fromDer(der: &[uint8]) -> Result<PublicKey> {
+    public func fromDer(der: &[uint8]) raises Error -> PublicKey {
         let raw = decodeSpkiSimple(der, &OID_X25519, 32)?
-        PublicKey.fromBytes(raw.asSlice())
+        PublicKey.fromBytes(raw.asSlice())?
     }
 
     /// Parses a PEM `PUBLIC KEY`.
-    public func fromPem(pem: &string) -> Result<PublicKey> {
+    public func fromPem(pem: &string) raises Error -> PublicKey {
         let (label, der) = pemDecode(pem)?
         if label.asStr() != "PUBLIC KEY" {
-            return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/x25519: expected PUBLIC KEY PEM"))
+            raise Error.new(ErrorKind.InvalidEncoding, "crypto/x25519: expected PUBLIC KEY PEM")
         }
-        PublicKey.fromDer(der.asSlice())
+        PublicKey.fromDer(der.asSlice())?
     }
 
     /// Encodes as SubjectPublicKeyInfo DER.
@@ -165,7 +159,7 @@ implement PublicKey {
 }
 
 implement Debug for PublicKey {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(format("x25519.PublicKey({})", hex.encode(&self.bytes)).asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(format("x25519.PublicKey({})", hex.encode(&self.bytes)).asStr())?
     }
 }

@@ -55,7 +55,7 @@ public func verifyChain(
     intermediates: &[Certificate],
     roots: &[Certificate],
     options: &VerifyOptions,
-) -> Result<Vec<Certificate>> {
+) raises Error -> Vec<Certificate> {
     checkLeaf(leaf, options)?
     var path: Vec<Certificate> = Vec.new()
     path.push(leaf.clone())
@@ -63,45 +63,43 @@ public func verifyChain(
     // certificate) needs no chain.
     for r in roots.iter() {
         if r == leaf {
-            return Ok(path)
+            return path
         }
     }
     var best = Error.new(ErrorKind.UnknownIssuer, "x509: certificate signed by unknown authority")
     var bestDepth: uint = 0
     if extend(&mut path, intermediates, roots, options, &mut best, &mut bestDepth) {
-        Ok(path)
+        path
     } else {
-        Err(best)
+        raise best
     }
 }
 
-func checkLeaf(leaf: &Certificate, options: &VerifyOptions) -> Result<()> {
+func checkLeaf(leaf: &Certificate, options: &VerifyOptions) raises Error {
     checkCommon(leaf, options)?
     if let Some(name) = &options.name {
         if !leaf.matchesName(name.asStr()) {
-            return Err(Error.new(ErrorKind.NameMismatch, "x509: certificate is not valid for the requested name"))
+            raise Error.new(ErrorKind.NameMismatch, "x509: certificate is not valid for the requested name")
         }
     }
     if !allowsPurpose(leaf, options.purpose) {
-        return Err(Error.new(ErrorKind.WrongUsage, "x509: certificate's extended key usage doesn't allow this use"))
+        raise Error.new(ErrorKind.WrongUsage, "x509: certificate's extended key usage doesn't allow this use")
     }
-    Ok(())
 }
 
-func checkCommon(c: &Certificate, options: &VerifyOptions) -> Result<()> {
+func checkCommon(c: &Certificate, options: &VerifyOptions) raises Error {
     if c.unknownCritical {
-        return Err(Error.new(ErrorKind.UnsupportedExtension, "x509: unhandled critical extension"))
+        raise Error.new(ErrorKind.UnsupportedExtension, "x509: unhandled critical extension")
     }
     if options.now < c.notBefore {
-        return Err(Error.new(ErrorKind.NotYetValid, "x509: certificate is not valid yet"))
+        raise Error.new(ErrorKind.NotYetValid, "x509: certificate is not valid yet")
     }
     if options.now > c.notAfter {
-        return Err(Error.new(ErrorKind.Expired, "x509: certificate has expired"))
+        raise Error.new(ErrorKind.Expired, "x509: certificate has expired")
     }
     if c.publicKey.isNone() {
-        return Err(Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported public key"))
+        raise Error.new(ErrorKind.UnsupportedAlgorithm, "x509: unsupported public key")
     }
-    Ok(())
 }
 
 func allowsPurpose(c: &Certificate, purpose: Purpose) -> bool {
@@ -189,18 +187,18 @@ func contains(path: &Vec<Certificate>, c: &Certificate) -> bool {
 }
 
 /// Whether `issuer` may have issued `child`, and did.
-func checkIssuer(child: &Certificate, issuer: &Certificate, path: &Vec<Certificate>, options: &VerifyOptions, isRoot: bool) -> Result<()> {
+func checkIssuer(child: &Certificate, issuer: &Certificate, path: &Vec<Certificate>, options: &VerifyOptions, isRoot: bool) raises Error {
     if !isRoot {
         checkCommon(issuer, options)?
     }
     // Version 1 roots predate basic constraints; trust them as CAs.
     let mayIssue = issuer.isCa || (isRoot && issuer.version == 0)
     if !mayIssue {
-        return Err(Error.new(ErrorKind.NotAuthorized, "x509: issuer is not a CA"))
+        raise Error.new(ErrorKind.NotAuthorized, "x509: issuer is not a CA")
     }
     if let Some(usage) = issuer.keyUsage {
         if usage & KU_KEY_CERT_SIGN == 0 {
-            return Err(Error.new(ErrorKind.NotAuthorized, "x509: issuer's key usage doesn't allow signing certificates"))
+            raise Error.new(ErrorKind.NotAuthorized, "x509: issuer's key usage doesn't allow signing certificates")
         }
     }
     if let Some(limit) = issuer.pathLen {
@@ -215,36 +213,32 @@ func checkIssuer(child: &Certificate, issuer: &Certificate, path: &Vec<Certifica
             i += 1
         }
         if below > limit {
-            return Err(Error.new(ErrorKind.NotAuthorized, "x509: issuer's path length constraint exceeded"))
+            raise Error.new(ErrorKind.NotAuthorized, "x509: issuer's path length constraint exceeded")
         }
     }
     if !allowsPurpose(issuer, options.purpose) {
-        return Err(Error.new(ErrorKind.WrongUsage, "x509: issuer's extended key usage doesn't allow this use"))
+        raise Error.new(ErrorKind.WrongUsage, "x509: issuer's extended key usage doesn't allow this use")
     }
     checkNameConstraints(issuer, &path[0])?
-    match child.checkSignatureFrom(issuer) {
-        Ok(()) => Ok(())
-        Err(e) => Err(e)
-    }
+    child.checkSignatureFrom(issuer)?
 }
 
 /// Applies `issuer`'s DNS and IP name constraints to the leaf's names.
-func checkNameConstraints(issuer: &Certificate, leaf: &Certificate) -> Result<()> {
+func checkNameConstraints(issuer: &Certificate, leaf: &Certificate) raises Error {
     if issuer.permitted.isEmpty() && issuer.excluded.isEmpty() {
-        return Ok(())
+        return
     }
     let denied = Error.new(ErrorKind.NotAuthorized, "x509: a name constraint excludes the certificate's name")
     for name in leaf.dnsNames.iter() {
         if subtreesHaveDns(&issuer.excluded, name.asStr(), false) || !subtreesHaveDns(&issuer.permitted, name.asStr(), true) {
-            return Err(denied)
+            raise denied
         }
     }
     for ip in leaf.ipAddresses.iter() {
         if subtreesHaveIp(&issuer.excluded, ip, false) || !subtreesHaveIp(&issuer.permitted, ip, true) {
-            return Err(denied)
+            raise denied
         }
     }
-    Ok(())
 }
 
 /// Whether a DNS subtree in `trees` covers `name`. With no DNS subtrees at

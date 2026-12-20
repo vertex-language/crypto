@@ -2,7 +2,7 @@
 
 package crypto
 
-import { Debug, Display, Formatter, Result as FmtResult } from "fmt"
+import { Debug, Display, Formatter, Error as FmtError } from "fmt"
 
 /// HMAC with the hash `H`: `Hmac<Sha256>`, `Hmac<Sha384>`, …
 ///
@@ -66,12 +66,10 @@ implement<H: HashFunction> Hmac<H> {
 
     /// Finishes the MAC and compares it with `expected` in constant time.
     /// Any mismatch, including a wrong length, is `VerificationFailed`.
-    public func finalizeAndVerify(self, expected: &[uint8]) -> Result<()> {
+    public func finalizeAndVerify(self, expected: &[uint8]) raises Error {
         let tag = self.finalize()
-        if constantTimeEquals(tag.asBytes(), expected) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+        if !constantTimeEquals(tag.asBytes(), expected) {
+            raise Error.verificationFailed()
         }
     }
 
@@ -84,23 +82,21 @@ implement<H: HashFunction> Hmac<H> {
 
     /// Checks `expected` against the MAC of `data` under `key`, in
     /// constant time. `expected` must be the full tag.
-    public func verify(key: &[uint8], data: &[uint8], expected: &[uint8]) -> Result<()> {
+    public func verify(key: &[uint8], data: &[uint8], expected: &[uint8]) raises Error {
         var mac = Hmac<H>.new(key)
         mac.update(data)
-        mac.finalizeAndVerify(expected)
+        mac.finalizeAndVerify(expected)?
     }
 
     /// Like `verify`, for protocols that send a prefix of the tag. Tags
     /// shorter than `minLength` bytes are rejected.
-    public func verifyTruncated(key: &[uint8], data: &[uint8], expected: &[uint8], minLength: uint) -> Result<()> {
+    public func verifyTruncated(key: &[uint8], data: &[uint8], expected: &[uint8], minLength: uint) raises Error {
         if expected.len() < minLength || expected.len() > H.OUTPUT_LENGTH {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let tag = Hmac<H>.sign(key, data)
-        if constantTimeEquals(&tag.asBytes()[0..expected.len()], expected) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+        if !constantTimeEquals(&tag.asBytes()[0..expected.len()], expected) {
+            raise Error.verificationFailed()
         }
     }
 }
@@ -140,11 +136,11 @@ implement<H: HashFunction> PartialEq for Tag<H> {
 implement<H: HashFunction> Eq for Tag<H> {}
 
 implement<H: HashFunction> Display for Tag<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr(self.toHex().asStr()) }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr(self.toHex().asStr())? }
 }
 
 implement<H: HashFunction> Debug for Tag<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr(self.toHex().asStr()) }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr(self.toHex().asStr())? }
 }
 
 /// Copies `source` into the start of `target`.
@@ -157,5 +153,5 @@ internal func copyInto(target: &mut [uint8], source: &[uint8]) {
 }
 
 implement<H: HashFunction> Debug for Hmac<H> {
-    func fmt(&self, f: &mut Formatter) -> FmtResult { f.writeStr("Hmac(..)") }
+    func fmt(&self, f: &mut Formatter) raises FmtError { f.writeStr("Hmac(..)")? }
 }

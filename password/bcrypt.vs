@@ -6,7 +6,7 @@
 package password
 
 import {
-    Error, Result, constantTimeEquals, loadBe32, storeBe32, zeroize, zeroizeWords,
+    Error, constantTimeEquals, loadBe32, storeBe32, zeroize, zeroizeWords,
 } from "crypto"
 
 const BF_P: [uint32; 18] = [
@@ -309,29 +309,29 @@ implement Drop for Blowfish {
 }
 
 /// Verifies `password` against a 60-character `$2a$`/`$2b$`/`$2y$` bcrypt hash.
-internal func verifyBcrypt(password: &[uint8], encoded: &string) -> Result<()> {
+internal func verifyBcrypt(password: &[uint8], encoded: &string) raises Error {
     let b = encoded.asBytes()
     if b.len() != 60 || b[0] != 36 || b[1] != 50 || b[3] != 36 || b[6] != 36 {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     let minor = b[2]
     if minor != 97 && minor != 98 && minor != 121 { // 'a', 'b', 'y'
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     if b[4] < 48 || b[4] > 57 || b[5] < 48 || b[5] > 57 {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     let cost = ((b[4] - 48) as uint32) * 10 + ((b[5] - 48) as uint32)
     if cost < 4 || cost > 31 {
-        return Err(Error.verificationFailed())
+        raise Error.verificationFailed()
     }
     let salt = match bcryptB64Decode(&b[7..29], 16) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
     let expected = match bcryptB64Decode(&b[29..60], 23) {
         Some(v) => v
-        None => return Err(Error.verificationFailed())
+        None => raise Error.verificationFailed()
     }
 
     // Truncate password to 72 bytes and append NUL terminator (standard 2a/2b/2y).
@@ -378,9 +378,7 @@ internal func verifyBcrypt(password: &[uint8], encoded: &string) -> Result<()> {
         storeBe32(&mut computed, 4 * i, ctext[i])
         i += 1
     }
-    if constantTimeEquals(&computed[0..23], expected.asSlice()) {
-        Ok(())
-    } else {
-        Err(Error.verificationFailed())
+    if !constantTimeEquals(&computed[0..23], expected.asSlice()) {
+        raise Error.verificationFailed()
     }
 }

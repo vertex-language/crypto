@@ -27,7 +27,7 @@ vertex add crypto
 ```vertex
 import { Sha256, Blake3, SymmetricKey, sealBox, unbox } from "crypto"
 
-func main() -> Result<(), crypto.Error> {
+func main() raises crypto.Error {
     let digest = Sha256.hash(b"hello")
     let b3 = Blake3.hash(b"hello")
     println("sha256={digest} blake3={b3}")
@@ -36,7 +36,6 @@ func main() -> Result<(), crypto.Error> {
     let sealed = sealBox(&key, b"top secret payload")?
     let plaintext = unbox(&key, sealed.asSlice())?
     assertEq(plaintext.asSlice(), b"top secret payload")
-    Ok(())
 }
 ```
 
@@ -57,7 +56,7 @@ import { Sha256 } from "crypto"
 import ed25519 from "crypto/ed25519"
 import x25519 from "crypto/x25519"
 
-func main() -> Result<(), crypto.Error> {
+func main() raises crypto.Error {
     let signingKey = ed25519.PrivateKey.generate()
     let sig = signingKey.sign(b"sign this message")
     signingKey.publicKey().verify(b"sign this message", &sig)?
@@ -66,7 +65,6 @@ func main() -> Result<(), crypto.Error> {
     let bob = x25519.PrivateKey.generate()
     let shared = alice.sharedSecret(&bob.publicKey())?
     let sessionKey = shared.deriveKey<Sha256>(b"salt", b"session key", 32)?
-    Ok(())
 }
 ```
 
@@ -79,15 +77,14 @@ import { X25519MlKem768 } from "crypto"
 import hybrid from "crypto/hybrid"
 import password from "crypto/password"
 
-async func main() -> Result<(), crypto.Error> {
+async func main() raises crypto.Error {
     let encoded = password.hash(b"correct horse battery staple").await
     password.verify(b"correct horse battery staple", encoded.asStr()).await?
 
-    let priv = hybrid.PrivateKey<X25519MlKem768>.generate()
-    let (senderSecret, ct) = priv.publicKey().encapsulate()
-    let receiverSecret = priv.decapsulate(ct.asSlice())?
+    let key = hybrid.PrivateKey<X25519MlKem768>.generate()
+    let (senderSecret, ct) = key.publicKey().encapsulate()
+    let receiverSecret = key.decapsulate(ct.asSlice())?
     assert(senderSecret == receiverSecret)
-    Ok(())
 }
 ```
 

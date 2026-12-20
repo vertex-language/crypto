@@ -107,19 +107,19 @@ func mgf1Xor<H: HashFunction>(seed: &[uint8], out: &mut [uint8]) {
 }
 
 implement RsaPublicCore {
-    internal func fromComponents(nBytes: &[uint8], e: uint64) -> Result<RsaPublicCore> {
+    internal func fromComponents(nBytes: &[uint8], e: uint64) raises Error -> RsaPublicCore {
         if e < 3 || (e & 1) == 0 || e > MAX_PUBLIC_EXPONENT {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: invalid public exponent"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: invalid public exponent")
         }
         let n = Modulus.fromBeBytes(nBytes)?
         if n.bitLen < MIN_RSA_BITS {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key smaller than 2048 bits"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key smaller than 2048 bits")
         }
         if n.bitLen > MAX_RSA_BITS {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key larger than 16384 bits"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key larger than 16384 bits")
         }
         let canonicalN = n.toBeBytes()
-        Ok(RsaPublicCore { n, e, nBytes: canonicalN })
+        RsaPublicCore { n, e, nBytes: canonicalN }
     }
 
     internal func bitLen(&self) -> uint {
@@ -157,14 +157,14 @@ implement RsaPublicCore {
         derSequence(top.asSlice())
     }
 
-    internal func fromSpkiDer(der: &[uint8]) -> Result<RsaPublicCore> {
+    internal func fromSpkiDer(der: &[uint8]) raises Error -> RsaPublicCore {
         var top = DerReader.new(der)
         var seq = top.readSequence()?
         top.expectEnd()?
         var alg = seq.readSequence()?
         let oid = alg.readOid()?
         if !constantTimeEquals(oid, &OID_RSA_ENCRYPTION) {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: not an RSA SPKI key"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: not an RSA SPKI key")
         }
         alg.readNull()?
         alg.expectEnd()?
@@ -177,24 +177,24 @@ implement RsaPublicCore {
         let nBytes = rsaSeq.readNonNegativeInt()?
         let e = rsaSeq.readSmallUint()?
         rsaSeq.expectEnd()?
-        RsaPublicCore.fromComponents(nBytes, e)
+        RsaPublicCore.fromComponents(nBytes, e)?
     }
 
     /// RFC 8017 §8.2.2: RSASSA-PKCS1-v1_5 verify.
-    internal func verifyPkcs1v15<H: RsaHash>(&self, message: &[uint8], signature: &[uint8]) -> Result<()> {
+    internal func verifyPkcs1v15<H: RsaHash>(&self, message: &[uint8], signature: &[uint8]) raises Error {
         let k = self.n.byteLen
         if signature.len() != k {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let em = match self.encryptRaw(signature) {
             Some(v) => v
-            None => return Err(Error.verificationFailed())
+            None => raise Error.verificationFailed()
         }
         let digest = H.hash(message)
         let prefix = H.PKCS1_DIGEST_INFO_PREFIX
         let tLen = prefix.len() + digest.asBytes().len()
         if k < tLen + 11 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         var expected: Vec<uint8> = vec[0xff; k]
         expected[0] = 0x00
@@ -204,22 +204,20 @@ implement RsaPublicCore {
         copyInto(&mut expected[psEnd + 1..psEnd + 1 + prefix.len()], &prefix)
         copyInto(&mut expected[psEnd + 1 + prefix.len()..k], digest.asBytes())
 
-        if constantTimeEquals(em.asSlice(), expected.asSlice()) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+        if !constantTimeEquals(em.asSlice(), expected.asSlice()) {
+            raise Error.verificationFailed()
         }
     }
 
     /// RFC 8017 §8.1.2: RSASSA-PSS verify with salt length = `H.OUTPUT_LENGTH`.
-    internal func verifyPss<H: RsaHash>(&self, message: &[uint8], signature: &[uint8]) -> Result<()> {
+    internal func verifyPss<H: RsaHash>(&self, message: &[uint8], signature: &[uint8]) raises Error {
         let k = self.n.byteLen
         if signature.len() != k {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let em = match self.encryptRaw(signature) {
             Some(v) => v
-            None => return Err(Error.verificationFailed())
+            None => raise Error.verificationFailed()
         }
         let emBits = self.n.bitLen - 1
         let emLen = (emBits + 7) / 8
@@ -228,14 +226,14 @@ implement RsaPublicCore {
 
         // If emLen < k, leading byte of em must be 0.
         if emLen < k && em[0] != 0 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let emSlice = &em[k - emLen..k]
         if emLen < hLen + sLen + 2 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         if emSlice[emLen - 1] != 0xbc {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let dbLen = emLen - hLen - 1
         let hSlice = &emSlice[dbLen..dbLen + hLen]
@@ -243,7 +241,7 @@ implement RsaPublicCore {
         // Leftmost 8*emLen - emBits bits of maskedDB must be zero.
         let unusedBits = (8 * emLen - emBits) as uint32
         if unusedBits > 0 && (emSlice[0] >> (8 - unusedBits)) != 0 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
 
         var db = sliceToVec(&emSlice[0..dbLen])
@@ -257,12 +255,12 @@ implement RsaPublicCore {
         var i: uint = 0
         while i < psLen {
             if db[i] != 0 {
-                return Err(Error.verificationFailed())
+                raise Error.verificationFailed()
             }
             i += 1
         }
         if db[psLen] != 0x01 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let salt = &db[psLen + 1..dbLen]
 
@@ -274,19 +272,17 @@ implement RsaPublicCore {
         hPrime.update(salt)
         let computed = hPrime.finalize()
 
-        if constantTimeEquals(computed.asBytes(), hSlice) {
-            Ok(())
-        } else {
-            Err(Error.verificationFailed())
+        if !constantTimeEquals(computed.asBytes(), hSlice) {
+            raise Error.verificationFailed()
         }
     }
 
     /// RFC 8017 §7.1.1: RSAES-OAEP encrypt.
-    internal func encryptOaep<H: HashFunction>(&self, plaintext: &[uint8], label: &[uint8]) -> Result<Vec<uint8>> {
+    internal func encryptOaep<H: HashFunction>(&self, plaintext: &[uint8], label: &[uint8]) raises Error -> Vec<uint8> {
         let k = self.n.byteLen
         let hLen = H.OUTPUT_LENGTH
         if k < 2 * hLen + 2 || plaintext.len() > k - 2 * hLen - 2 {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/rsa: message too long for RSA-OAEP"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/rsa: message too long for RSA-OAEP")
         }
         let lHash = H.hash(label)
         let dbLen = k - hLen - 1
@@ -310,11 +306,11 @@ implement RsaPublicCore {
         match self.encryptRaw(em.asSlice()) {
             Some(ct) => {
                 zeroize(em.asMutSlice())
-                Ok(ct)
+                ct
             }
             None => {
                 zeroize(em.asMutSlice())
-                Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: OAEP encryption failed"))
+                raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: OAEP encryption failed")
             }
         }
     }
@@ -323,13 +319,13 @@ implement RsaPublicCore {
 implement RsaPrivateCore {
     /// Constant-time CRT private-key operation `c^d mod n` using Garner's
     /// formula, verified against `m^e == c mod n` to prevent fault attacks.
-    internal func decryptRaw(&self, cBytes: &[uint8]) -> Result<Vec<uint8>> {
+    internal func decryptRaw(&self, cBytes: &[uint8]) raises Error -> Vec<uint8> {
         if cBytes.len() != self.pubKey.n.byteLen {
-            return Err(Error.new(ErrorKind.InvalidLength, "crypto/rsa: invalid input length"))
+            raise Error.new(ErrorKind.InvalidLength, "crypto/rsa: invalid input length")
         }
         let cN = match self.pubKey.n.fromCanonicalBe(cBytes) {
             Some(v) => v
-            None => return Err(Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: input >= modulus"))
+            None => raise Error.new(ErrorKind.InvalidEncoding, "crypto/rsa: input >= modulus")
         }
 
         // m1 = (c mod p)^dp mod p, m2 = (c mod q)^dq mod q
@@ -356,18 +352,18 @@ implement RsaPrivateCore {
         // Fault-attack check: m^e mod n == c mod n.
         let check = self.pubKey.n.expPublic(&mN, self.pubKey.e)
         if check.limbs != cN.limbs {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: CRT consistency check failed"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: CRT consistency check failed")
         }
-        Ok(self.pubKey.n.natToBe(&mN))
+        self.pubKey.n.natToBe(&mN)
     }
 
-    internal func signPkcs1v15<H: RsaHash>(&self, message: &[uint8]) -> Result<Vec<uint8>> {
+    internal func signPkcs1v15<H: RsaHash>(&self, message: &[uint8]) raises Error -> Vec<uint8> {
         let k = self.pubKey.n.byteLen
         let digest = H.hash(message)
         let prefix = H.PKCS1_DIGEST_INFO_PREFIX
         let tLen = prefix.len() + digest.asBytes().len()
         if k < tLen + 11 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key too small for hash"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key too small for hash")
         }
         var em: Vec<uint8> = vec[0xff; k]
         em[0] = 0x00
@@ -376,17 +372,17 @@ implement RsaPrivateCore {
         em[psEnd] = 0x00
         copyInto(&mut em[psEnd + 1..psEnd + 1 + prefix.len()], &prefix)
         copyInto(&mut em[psEnd + 1 + prefix.len()..k], digest.asBytes())
-        self.decryptRaw(em.asSlice())
+        self.decryptRaw(em.asSlice())?
     }
 
-    internal func signPss<H: RsaHash>(&self, message: &[uint8]) -> Result<Vec<uint8>> {
+    internal func signPss<H: RsaHash>(&self, message: &[uint8]) raises Error -> Vec<uint8> {
         let k = self.pubKey.n.byteLen
         let emBits = self.pubKey.n.bitLen - 1
         let emLen = (emBits + 7) / 8
         let hLen = H.OUTPUT_LENGTH
         let sLen = hLen
         if emLen < hLen + sLen + 2 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key too small for PSS"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key too small for PSS")
         }
 
         let mHash = H.hash(message)
@@ -415,21 +411,20 @@ implement RsaPrivateCore {
         em[off + emLen - 1] = 0xbc
         zeroize(salt.asMutSlice())
 
-        let sig = self.decryptRaw(em.asSlice())
-        zeroize(em.asMutSlice())
-        sig
+        self.decryptRaw(SecretVec.new(em).exposeSecret())?
     }
 
     /// RFC 8017 §7.1.2: RSAES-OAEP decrypt with constant-time padding check.
-    internal func decryptOaep<H: HashFunction>(&self, ciphertext: &[uint8], label: &[uint8]) -> Result<Vec<uint8>> {
+    internal func decryptOaep<H: HashFunction>(&self, ciphertext: &[uint8], label: &[uint8]) raises Error -> Vec<uint8> {
         let k = self.pubKey.n.byteLen
         let hLen = H.OUTPUT_LENGTH
         if ciphertext.len() != k || k < 2 * hLen + 2 {
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
-        var em = match self.decryptRaw(ciphertext) {
-            Ok(v) => v
-            Err(_) => return Err(Error.verificationFailed())
+        var em = try {
+            self.decryptRaw(ciphertext)?
+        } except {
+            raise Error.verificationFailed()
         }
 
         // Unmask seed then DB.
@@ -463,11 +458,11 @@ implement RsaPrivateCore {
         let valid = blackBox(firstByteOk & lHashOk & !lookingForOne & !invalidPad)
         if valid != 1 {
             zeroize(em.asMutSlice())
-            return Err(Error.verificationFailed())
+            raise Error.verificationFailed()
         }
         let msg = sliceToVec(&em[sepIndex + 1..k])
         zeroize(em.asMutSlice())
-        Ok(msg)
+        msg
     }
 
     internal func toPkcs1Der(&self) -> Vec<uint8> {
@@ -499,13 +494,13 @@ implement RsaPrivateCore {
         der
     }
 
-    internal func fromPkcs1Der(der: &[uint8]) -> Result<RsaPrivateCore> {
+    internal func fromPkcs1Der(der: &[uint8]) raises Error -> RsaPrivateCore {
         var top = DerReader.new(der)
         var seq = top.readSequence()?
         top.expectEnd()?
         let version = seq.readSmallUint()?
         if version != 0 {
-            return Err(Error.new(ErrorKind.Unsupported, "crypto/rsa: multi-prime RSA keys are not supported"))
+            raise Error.new(ErrorKind.Unsupported, "crypto/rsa: multi-prime RSA keys are not supported")
         }
         let nBytes = seq.readNonNegativeInt()?
         let e = seq.readSmallUint()?
@@ -523,9 +518,9 @@ implement RsaPrivateCore {
         // Sanity check: p * q == n
         let pq = bigMulBe(pBytes, qBytes)
         if pq.asSlice() != pubKey.nBytes.asSlice() {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: p * q != n"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: p * q != n")
         }
-        Ok(RsaPrivateCore {
+        RsaPrivateCore {
             pubKey,
             dBytes: sliceToVec(dBytes),
             pBytes: sliceToVec(pBytes),
@@ -535,39 +530,39 @@ implement RsaPrivateCore {
             qInvBytes: sliceToVec(qInvBytes),
             pMod,
             qMod,
-        })
+        }
     }
 
-    internal func fromDer(der: &[uint8]) -> Result<RsaPrivateCore> {
+    internal func fromDer(der: &[uint8]) raises Error -> RsaPrivateCore {
         // Distinguish PKCS #8 (version 0 + AlgorithmIdentifier SEQUENCE) from PKCS #1 (version 0 + INTEGER n).
         var top = DerReader.new(der)
         var seq = top.readSequence()?
         top.expectEnd()?
         let version = seq.readSmallUint()?
         if version != 0 {
-            return Err(Error.new(ErrorKind.Unsupported, "crypto/rsa: unsupported RSA private key version"))
+            raise Error.new(ErrorKind.Unsupported, "crypto/rsa: unsupported RSA private key version")
         }
         match seq.peekTag() {
             Some(0x30) => {
                 var alg = seq.readSequence()?
                 let oid = alg.readOid()?
                 if !constantTimeEquals(oid, &OID_RSA_ENCRYPTION) {
-                    return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: not an RSA PKCS#8 key"))
+                    raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: not an RSA PKCS#8 key")
                 }
                 alg.readNull()?
                 alg.expectEnd()?
                 let pkcs1 = seq.readOctetString()?
-                RsaPrivateCore.fromPkcs1Der(pkcs1)
+                RsaPrivateCore.fromPkcs1Der(pkcs1)?
             }
-            Some(0x02) => RsaPrivateCore.fromPkcs1Der(der)
-            _ => Err(derErr())
+            Some(0x02) => RsaPrivateCore.fromPkcs1Der(der)?
+            _ => raise derErr()
         }
     }
 
     /// Generates an RSA key pair of `bits` bits (e = 65537). Rejects `< 2048`.
-    internal func generate(bits: uint) -> Result<RsaPrivateCore> {
+    internal func generate(bits: uint) raises Error -> RsaPrivateCore {
         if bits < MIN_RSA_BITS || bits > MAX_RSA_BITS || (bits % 2) != 0 {
-            return Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key size must be an even bit count >= 2048"))
+            raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key size must be an even bit count >= 2048")
         }
         let half = bits / 2
         let e: uint64 = 65537
@@ -580,9 +575,10 @@ implement RsaPrivateCore {
                 continue
             }
             let nBytes = bigMulBe(pBytes.asSlice(), qBytes.asSlice())
-            let pubKey = match RsaPublicCore.fromComponents(nBytes.asSlice(), e) {
-                Ok(pk) => pk
-                Err(_) => continue
+            let pubKey = try {
+                RsaPublicCore.fromComponents(nBytes.asSlice(), e)?
+            } except {
+                continue
             }
             if pubKey.bitLen() != bits {
                 continue
@@ -602,10 +598,10 @@ implement RsaPrivateCore {
             }
             let pMod = Modulus.fromBeBytes(pBytes.asSlice())?
             let qMod = Modulus.fromBeBytes(qBytes.asSlice())?
-            return Ok(RsaPrivateCore {
+            return RsaPrivateCore {
                 pubKey, dBytes, pBytes, qBytes, dpBytes, dqBytes, qInvBytes, pMod, qMod,
-            })
+            }
         }
-        Err(Error.new(ErrorKind.InvalidKey, "crypto/rsa: key generation failed"))
+        raise Error.new(ErrorKind.InvalidKey, "crypto/rsa: key generation failed")
     }
 }
