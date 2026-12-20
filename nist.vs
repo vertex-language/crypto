@@ -134,8 +134,51 @@ func subIfGe<const N: uint>(r: &[uint64; N], carry: uint64, modulus: &[uint64; N
     limbsSelect(r, &d, underflow)
 }
 
+/// `a + b mod m` for 4-limb operands below `m`, in constant time (`csel`).
+@cfg(target_arch = "aarch64")
+func addMod4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64) -> bool {
+    unsafe {
+        asm(
+            "ldp x5, x6, [x1]",
+            "ldp x7, x8, [x1, #16]",
+            "ldp x9, x10, [x2]",
+            "ldp x11, x12, [x2, #16]",
+            "adds x5, x5, x9",
+            "adcs x6, x6, x10",
+            "adcs x7, x7, x11",
+            "adcs x8, x8, x12",
+            "adc x13, xzr, xzr",
+            "ldp x9, x10, [x3]",
+            "ldp x11, x12, [x3, #16]",
+            "subs x9, x5, x9",
+            "sbcs x10, x6, x10",
+            "sbcs x11, x7, x11",
+            "sbcs x12, x8, x12",
+            "sbcs xzr, x13, xzr",
+            "csel x5, x5, x9, lo",
+            "csel x6, x6, x10, lo",
+            "csel x7, x7, x11, lo",
+            "csel x8, x8, x12, lo",
+            "stp x5, x6, [x0]",
+            "stp x7, x8, [x0, #16]",
+            in("x0") out, in("x1") a, in("x2") b, in("x3") m,
+            out("x5") _, out("x6") _, out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _,
+            options(raw)
+        )
+    }
+    true
+}
+
+@cfg(not(target_arch = "aarch64"))
+func addMod4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64) -> bool {
+    false
+}
+
 func addMod<const N: uint>(a: &[uint64; N], b: &[uint64; N], modulus: &[uint64; N]) -> [uint64; N] {
     var r: [uint64; N] = [0; N]
+    if N == 4 && addMod4(r.asMutPtr(), a.asPtr(), b.asPtr(), modulus.asPtr()) {
+        return r
+    }
     var carry: uint64 = 0
     var i: uint = 0
     while i < N {
@@ -147,8 +190,50 @@ func addMod<const N: uint>(a: &[uint64; N], b: &[uint64; N], modulus: &[uint64; 
     subIfGe(&r, carry, modulus)
 }
 
+/// `a - b mod m` for 4-limb operands below `m`, in constant time (a mask).
+@cfg(target_arch = "aarch64")
+func subMod4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64) -> bool {
+    unsafe {
+        asm(
+            "ldp x5, x6, [x1]",
+            "ldp x7, x8, [x1, #16]",
+            "ldp x9, x10, [x2]",
+            "ldp x11, x12, [x2, #16]",
+            "subs x5, x5, x9",
+            "sbcs x6, x6, x10",
+            "sbcs x7, x7, x11",
+            "sbcs x8, x8, x12",
+            "sbc x13, xzr, xzr",
+            "ldp x9, x10, [x3]",
+            "ldp x11, x12, [x3, #16]",
+            "and x9, x9, x13",
+            "and x10, x10, x13",
+            "and x11, x11, x13",
+            "and x12, x12, x13",
+            "adds x5, x5, x9",
+            "adcs x6, x6, x10",
+            "adcs x7, x7, x11",
+            "adc x8, x8, x12",
+            "stp x5, x6, [x0]",
+            "stp x7, x8, [x0, #16]",
+            in("x0") out, in("x1") a, in("x2") b, in("x3") m,
+            out("x5") _, out("x6") _, out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _,
+            options(raw)
+        )
+    }
+    true
+}
+
+@cfg(not(target_arch = "aarch64"))
+func subMod4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64) -> bool {
+    false
+}
+
 func subMod<const N: uint>(a: &[uint64; N], b: &[uint64; N], modulus: &[uint64; N]) -> [uint64; N] {
     var d: [uint64; N] = [0; N]
+    if N == 4 && subMod4(d.asMutPtr(), a.asPtr(), b.asPtr(), modulus.asPtr()) {
+        return d
+    }
     var borrow: uint64 = 0
     var i: uint = 0
     while i < N {
@@ -170,8 +255,417 @@ func subMod<const N: uint>(a: &[uint64; N], b: &[uint64; N], modulus: &[uint64; 
     out
 }
 
+/// Montgomery multiplication modulo P-256's prime, using its special form
+/// (`p = 2^256 - 2^224 + 2^192 + 2^96 - 1`, so `-p^-1 mod 2^64 = 1` and each
+/// reduction step is two shifts and one multiply). Constant time.
+@cfg(target_arch = "aarch64")
+func montMulP256(out: *mut uint64, a: *const uint64, b: *const uint64, p: *const uint64) -> bool {
+    unsafe {
+        asm(
+            "ldp x5, x6, [x1]",
+            "ldp x7, x8, [x1, #16]",
+            "ldr x9, [x3, #24]",
+            "ldr x10, [x2, #0]",
+            "mul x20, x5, x10",
+            "umulh x24, x5, x10",
+            "mul x21, x6, x10",
+            "umulh x25, x6, x10",
+            "mul x22, x7, x10",
+            "umulh x26, x7, x10",
+            "mul x23, x8, x10",
+            "umulh x4, x8, x10",
+            "adds x12, x21, x24",
+            "adcs x13, x22, x25",
+            "adcs x14, x23, x26",
+            "adc x15, x4, xzr",
+            "orr x11, xzr, x20",
+            "mov x19, xzr",
+            "lsl x20, x11, #32",
+            "lsr x21, x11, #32",
+            "mul x22, x11, x9",
+            "umulh x23, x11, x9",
+            "adds x12, x12, x20",
+            "adcs x13, x13, x21",
+            "adcs x14, x14, x22",
+            "adcs x15, x15, x23",
+            "adc x19, x19, xzr",
+            "ldr x10, [x2, #8]",
+            "mul x20, x5, x10",
+            "umulh x24, x5, x10",
+            "mul x21, x6, x10",
+            "umulh x25, x6, x10",
+            "mul x22, x7, x10",
+            "umulh x26, x7, x10",
+            "mul x23, x8, x10",
+            "umulh x4, x8, x10",
+            "adds x12, x12, x20",
+            "adcs x13, x13, x21",
+            "adcs x14, x14, x22",
+            "adcs x15, x15, x23",
+            "adcs x19, x19, xzr",
+            "adc x11, xzr, xzr",
+            "adds x13, x13, x24",
+            "adcs x14, x14, x25",
+            "adcs x15, x15, x26",
+            "adcs x19, x19, x4",
+            "adc x11, x11, xzr",
+            "lsl x20, x12, #32",
+            "lsr x21, x12, #32",
+            "mul x22, x12, x9",
+            "umulh x23, x12, x9",
+            "adds x13, x13, x20",
+            "adcs x14, x14, x21",
+            "adcs x15, x15, x22",
+            "adcs x19, x19, x23",
+            "adc x11, x11, xzr",
+            "ldr x10, [x2, #16]",
+            "mul x20, x5, x10",
+            "umulh x24, x5, x10",
+            "mul x21, x6, x10",
+            "umulh x25, x6, x10",
+            "mul x22, x7, x10",
+            "umulh x26, x7, x10",
+            "mul x23, x8, x10",
+            "umulh x4, x8, x10",
+            "adds x13, x13, x20",
+            "adcs x14, x14, x21",
+            "adcs x15, x15, x22",
+            "adcs x19, x19, x23",
+            "adcs x11, x11, xzr",
+            "adc x12, xzr, xzr",
+            "adds x14, x14, x24",
+            "adcs x15, x15, x25",
+            "adcs x19, x19, x26",
+            "adcs x11, x11, x4",
+            "adc x12, x12, xzr",
+            "lsl x20, x13, #32",
+            "lsr x21, x13, #32",
+            "mul x22, x13, x9",
+            "umulh x23, x13, x9",
+            "adds x14, x14, x20",
+            "adcs x15, x15, x21",
+            "adcs x19, x19, x22",
+            "adcs x11, x11, x23",
+            "adc x12, x12, xzr",
+            "ldr x10, [x2, #24]",
+            "mul x20, x5, x10",
+            "umulh x24, x5, x10",
+            "mul x21, x6, x10",
+            "umulh x25, x6, x10",
+            "mul x22, x7, x10",
+            "umulh x26, x7, x10",
+            "mul x23, x8, x10",
+            "umulh x4, x8, x10",
+            "adds x14, x14, x20",
+            "adcs x15, x15, x21",
+            "adcs x19, x19, x22",
+            "adcs x11, x11, x23",
+            "adcs x12, x12, xzr",
+            "adc x13, xzr, xzr",
+            "adds x15, x15, x24",
+            "adcs x19, x19, x25",
+            "adcs x11, x11, x26",
+            "adcs x12, x12, x4",
+            "adc x13, x13, xzr",
+            "lsl x20, x14, #32",
+            "lsr x21, x14, #32",
+            "mul x22, x14, x9",
+            "umulh x23, x14, x9",
+            "adds x15, x15, x20",
+            "adcs x19, x19, x21",
+            "adcs x11, x11, x22",
+            "adcs x12, x12, x23",
+            "adc x13, x13, xzr",
+            "ldp x20, x21, [x3]",
+            "ldr x22, [x3, #16]",
+            "subs x24, x15, x20",
+            "sbcs x25, x19, x21",
+            "sbcs x26, x11, x22",
+            "sbcs x4, x12, x9",
+            "sbcs xzr, x13, xzr",
+            "csel x15, x15, x24, lo",
+            "csel x19, x19, x25, lo",
+            "csel x11, x11, x26, lo",
+            "csel x12, x12, x4, lo",
+            "stp x15, x19, [x0]",
+            "stp x11, x12, [x0, #16]",
+            in("x0") out, in("x1") a, in("x2") b, in("x3") p,
+            out("x4") _, out("x5") _, out("x6") _, out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _, out("x14") _, out("x15") _, out("x19") _, out("x20") _, out("x21") _, out("x22") _, out("x23") _, out("x24") _, out("x25") _, out("x26") _,
+            options(raw)
+        )
+    }
+    true
+}
+
+@cfg(not(target_arch = "aarch64"))
+func montMulP256(out: *mut uint64, a: *const uint64, b: *const uint64, p: *const uint64) -> bool {
+    false
+}
+
+func isP256Prime<const N: uint>(m: &[uint64; N]) -> bool {
+    N == 4 && m[0] == 0xffffffffffffffff && m[1] == 0x00000000ffffffff && m[2] == 0 && m[3] == 0xffffffff00000001
+}
+
+/// `a * b * R^-1 mod m` for 4-limb operands (P-256's field and order):
+/// CIOS Montgomery multiplication, unrolled, with the final subtraction
+/// chosen by `csel`, so constant time. Returns `false` where there is no
+/// assembly version and the caller should use the generic loop.
+@cfg(target_arch = "aarch64")
+func montMul4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64, mInv: uint64) -> bool {
+    unsafe {
+        asm(
+            "ldp x5, x6, [x1]",
+            "ldp x7, x8, [x1, #16]",
+            "ldp x9, x10, [x3]",
+            "ldp x11, x12, [x3, #16]",
+            "mov x13, xzr",
+            "mov x14, xzr",
+            "mov x15, xzr",
+            "mov x19, xzr",
+            "mov x20, xzr",
+            "ldr x25, [x2, #0]",
+            "mul x22, x5, x25",
+            "umulh x23, x5, x25",
+            "adds x13, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x6, x25",
+            "umulh x23, x6, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x7, x25",
+            "umulh x23, x7, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x8, x25",
+            "umulh x23, x8, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x19, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x20, x20, x24",
+            "adc x21, xzr, xzr",
+            "mul x26, x13, x4",
+            "mul x22, x26, x9",
+            "umulh x23, x26, x9",
+            "adds x22, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x10",
+            "umulh x23, x26, x10",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x13, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x11",
+            "umulh x23, x26, x11",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x12",
+            "umulh x23, x26, x12",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x19, x20, x24",
+            "adc x20, x21, xzr",
+            "ldr x25, [x2, #8]",
+            "mul x22, x5, x25",
+            "umulh x23, x5, x25",
+            "adds x13, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x6, x25",
+            "umulh x23, x6, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x7, x25",
+            "umulh x23, x7, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x8, x25",
+            "umulh x23, x8, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x19, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x20, x20, x24",
+            "adc x21, xzr, xzr",
+            "mul x26, x13, x4",
+            "mul x22, x26, x9",
+            "umulh x23, x26, x9",
+            "adds x22, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x10",
+            "umulh x23, x26, x10",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x13, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x11",
+            "umulh x23, x26, x11",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x12",
+            "umulh x23, x26, x12",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x19, x20, x24",
+            "adc x20, x21, xzr",
+            "ldr x25, [x2, #16]",
+            "mul x22, x5, x25",
+            "umulh x23, x5, x25",
+            "adds x13, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x6, x25",
+            "umulh x23, x6, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x7, x25",
+            "umulh x23, x7, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x8, x25",
+            "umulh x23, x8, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x19, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x20, x20, x24",
+            "adc x21, xzr, xzr",
+            "mul x26, x13, x4",
+            "mul x22, x26, x9",
+            "umulh x23, x26, x9",
+            "adds x22, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x10",
+            "umulh x23, x26, x10",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x13, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x11",
+            "umulh x23, x26, x11",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x12",
+            "umulh x23, x26, x12",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x19, x20, x24",
+            "adc x20, x21, xzr",
+            "ldr x25, [x2, #24]",
+            "mul x22, x5, x25",
+            "umulh x23, x5, x25",
+            "adds x13, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x6, x25",
+            "umulh x23, x6, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x7, x25",
+            "umulh x23, x7, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x8, x25",
+            "umulh x23, x8, x25",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x19, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x20, x20, x24",
+            "adc x21, xzr, xzr",
+            "mul x26, x13, x4",
+            "mul x22, x26, x9",
+            "umulh x23, x26, x9",
+            "adds x22, x13, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x10",
+            "umulh x23, x26, x10",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x13, x14, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x11",
+            "umulh x23, x26, x11",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x14, x15, x22",
+            "adc x24, x23, xzr",
+            "mul x22, x26, x12",
+            "umulh x23, x26, x12",
+            "adds x22, x22, x24",
+            "adc x23, x23, xzr",
+            "adds x15, x19, x22",
+            "adc x24, x23, xzr",
+            "adds x19, x20, x24",
+            "adc x20, x21, xzr",
+            "subs x5, x13, x9",
+            "sbcs x6, x14, x10",
+            "sbcs x7, x15, x11",
+            "sbcs x8, x19, x12",
+            "sbcs xzr, x20, xzr",
+            "csel x13, x13, x5, lo",
+            "csel x14, x14, x6, lo",
+            "csel x15, x15, x7, lo",
+            "csel x19, x19, x8, lo",
+            "stp x13, x14, [x0]",
+            "stp x15, x19, [x0, #16]",
+            in("x0") out, in("x1") a, in("x2") b, in("x3") m, in("x4") mInv,
+            out("x5") _, out("x6") _, out("x7") _, out("x8") _, out("x9") _, out("x10") _, out("x11") _, out("x12") _, out("x13") _, out("x14") _, out("x15") _, out("x19") _, out("x20") _, out("x21") _, out("x22") _, out("x23") _, out("x24") _, out("x25") _, out("x26") _,
+            options(raw)
+        )
+    }
+    true
+}
+
+@cfg(not(target_arch = "aarch64"))
+func montMul4(out: *mut uint64, a: *const uint64, b: *const uint64, m: *const uint64, mInv: uint64) -> bool {
+    false
+}
+
 /// CIOS Montgomery multiplication: `a * b * R^(-1) mod modulus`.
 func montMul<const N: uint>(
+    a: &[uint64; N],
+    b: &[uint64; N],
+    modulus: &[uint64; N],
+    mInv: uint64,
+) -> [uint64; N] {
+    var t: [uint64; N] = [0; N]
+    if isP256Prime(modulus) && montMulP256(t.asMutPtr(), a.asPtr(), b.asPtr(), modulus.asPtr()) {
+        return t
+    }
+    if N == 4 && montMul4(t.asMutPtr(), a.asPtr(), b.asPtr(), modulus.asPtr(), mInv) {
+        return t
+    }
+    montMulGeneric(a, b, modulus, mInv)
+}
+
+/// The portable `montMul`.
+internal func montMulGeneric<const N: uint>(
     a: &[uint64; N],
     b: &[uint64; N],
     modulus: &[uint64; N],
@@ -452,6 +946,231 @@ func ptScalarMult<const N: uint>(
     acc
 }
 
+// ---------------------------------------------------------------------------
+// Variable-time arithmetic for signature verification, where every input is
+// public: Jacobian coordinates (x = X/Z², y = Y/Z³, in Montgomery form) and
+// width-5 wNAF. About half the field operations of the complete formulas.
+// ---------------------------------------------------------------------------
+
+func isZeroVt<const N: uint>(a: &[uint64; N]) -> bool {
+    var i: uint = 0
+    while i < N {
+        if a[i] != 0 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+func eqVt<const N: uint>(a: &[uint64; N], b: &[uint64; N]) -> bool {
+    var i: uint = 0
+    while i < N {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Jacobian doubling for a = -3 (dbl-2001-b). Doubling infinity (Z = 0)
+/// gives Z = 0 again.
+func jacDouble<const N: uint>(spec: &CurveSpec<N>, pt: &ProjPoint<N>) -> ProjPoint<N> {
+    let p = &spec.p
+    let inv = spec.pInv
+    let delta = montMul(&pt.z, &pt.z, p, inv)
+    let gamma = montMul(&pt.y, &pt.y, p, inv)
+    let beta = montMul(&pt.x, &gamma, p, inv)
+    let xm = subMod(&pt.x, &delta, p)
+    let xp = addMod(&pt.x, &delta, p)
+    var alpha = montMul(&xm, &xp, p, inv)
+    let alpha2 = addMod(&alpha, &alpha, p)
+    alpha = addMod(&alpha2, &alpha, p)
+    let beta2 = addMod(&beta, &beta, p)
+    let beta4 = addMod(&beta2, &beta2, p)
+    let beta8 = addMod(&beta4, &beta4, p)
+    var x3 = montMul(&alpha, &alpha, p, inv)
+    x3 = subMod(&x3, &beta8, p)
+    let yz = addMod(&pt.y, &pt.z, p)
+    var z3 = montMul(&yz, &yz, p, inv)
+    z3 = subMod(&z3, &gamma, p)
+    z3 = subMod(&z3, &delta, p)
+    let g2 = montMul(&gamma, &gamma, p, inv)
+    let g4 = addMod(&g2, &g2, p)
+    let g8 = addMod(&g4, &g4, p)
+    let g16 = addMod(&g8, &g8, p)
+    let t = subMod(&beta4, &x3, p)
+    var y3 = montMul(&alpha, &t, p, inv)
+    y3 = subMod(&y3, &g16, p)
+    ProjPoint { x: x3, y: y3, z: z3 }
+}
+
+/// Jacobian addition (add-2007-bl), with the exceptional cases handled.
+func jacAdd<const N: uint>(spec: &CurveSpec<N>, a: &ProjPoint<N>, b: &ProjPoint<N>) -> ProjPoint<N> {
+    if isZeroVt(&a.z) {
+        return *b
+    }
+    if isZeroVt(&b.z) {
+        return *a
+    }
+    let p = &spec.p
+    let inv = spec.pInv
+    let z1z1 = montMul(&a.z, &a.z, p, inv)
+    let z2z2 = montMul(&b.z, &b.z, p, inv)
+    let u1 = montMul(&a.x, &z2z2, p, inv)
+    let u2 = montMul(&b.x, &z1z1, p, inv)
+    let s1 = montMul(&montMul(&a.y, &b.z, p, inv), &z2z2, p, inv)
+    let s2 = montMul(&montMul(&b.y, &a.z, p, inv), &z1z1, p, inv)
+    let h = subMod(&u2, &u1, p)
+    let rHalf = subMod(&s2, &s1, p)
+    if isZeroVt(&h) {
+        if isZeroVt(&rHalf) {
+            return jacDouble(spec, a)
+        }
+        return ProjPoint { x: spec.pR, y: spec.pR, z: [0; N] }
+    }
+    let h2 = addMod(&h, &h, p)
+    let i = montMul(&h2, &h2, p, inv)
+    let j = montMul(&h, &i, p, inv)
+    let r = addMod(&rHalf, &rHalf, p)
+    let v = montMul(&u1, &i, p, inv)
+    var x3 = montMul(&r, &r, p, inv)
+    x3 = subMod(&x3, &j, p)
+    x3 = subMod(&x3, &v, p)
+    x3 = subMod(&x3, &v, p)
+    let s1j = montMul(&s1, &j, p, inv)
+    let s1j2 = addMod(&s1j, &s1j, p)
+    let vx = subMod(&v, &x3, p)
+    var y3 = montMul(&r, &vx, p, inv)
+    y3 = subMod(&y3, &s1j2, p)
+    let zs = addMod(&a.z, &b.z, p)
+    var z3 = montMul(&zs, &zs, p, inv)
+    z3 = subMod(&z3, &z1z1, p)
+    z3 = subMod(&z3, &z2z2, p)
+    z3 = montMul(&z3, &h, p, inv)
+    ProjPoint { x: x3, y: y3, z: z3 }
+}
+
+func jacNegate<const N: uint>(spec: &CurveSpec<N>, pt: &ProjPoint<N>) -> ProjPoint<N> {
+    let zero: [uint64; N] = [0; N]
+    ProjPoint { x: pt.x, y: subMod(&zero, &pt.y, &spec.p), z: pt.z }
+}
+
+/// Width-5 NAF of a big-endian scalar, least significant digit first: each
+/// digit is 0 or odd in [-15, 15], and nonzero digits are at least five
+/// places apart.
+func wnaf5(scalarBe: &[uint8], out: &mut [int8; 536]) -> uint {
+    var k: [uint64; 10] = [0; 10]
+    let nLimbs = scalarBe.len() / 8 + 2
+    var i: uint = 0
+    while i < scalarBe.len() {
+        let byteVal = scalarBe[scalarBe.len() - 1 - i] as uint64
+        k[i / 8] |= byteVal << (((i & 7) * 8) as uint32)
+        i += 1
+    }
+    var top = nLimbs
+    var len: uint = 0
+    loop {
+        while top > 0 && k[top - 1] == 0 {
+            top -= 1
+        }
+        if top == 0 {
+            break
+        }
+        var digit: int64 = 0
+        if k[0] & 1 == 1 {
+            digit = (k[0] & 31) as int64
+            if digit > 16 {
+                digit -= 32
+            }
+            if digit > 0 {
+                // k -= digit: k's low five bits are digit, so no borrow.
+                k[0] -= digit as uint64
+            } else {
+                var carry = (-digit) as uint64
+                var j: uint = 0
+                while carry != 0 {
+                    let (d, c) = k[j].overflowingAdd(carry)
+                    k[j] = d
+                    carry = if c { 1 } else { 0 }
+                    j += 1
+                }
+                if j > top {
+                    top = j
+                }
+            }
+        }
+        out[len] = digit as int8
+        len += 1
+        var j: uint = 0
+        while j < top {
+            var next: uint64 = 0
+            if j + 1 < top {
+                next = k[j + 1] << 63
+            }
+            k[j] = (k[j] >> 1) | next
+            j += 1
+        }
+    }
+    len
+}
+
+/// The odd multiples `P, 3P, …, 15P` in Jacobian coordinates.
+func oddMultiples<const N: uint>(spec: &CurveSpec<N>, pt: &ProjPoint<N>) -> [ProjPoint<N>; 8] {
+    var table: [ProjPoint<N>; 8] = [*pt; 8]
+    let twice = jacDouble(spec, pt)
+    var i: uint = 1
+    while i < 8 {
+        table[i] = jacAdd(spec, &table[i - 1], &twice)
+        i += 1
+    }
+    table
+}
+
+/// `a·G + b·Q` (Jacobian) for verification: one shared chain of doublings
+/// over both width-5 NAFs.
+func jacDoubleScalarMultVartime<const N: uint>(
+    spec: &CurveSpec<N>,
+    aBe: &[uint8],
+    q: &ProjPoint<N>,
+    bBe: &[uint8],
+) -> ProjPoint<N> {
+    let tg = oddMultiples(spec, &ptGenerator(spec))
+    let tq = oddMultiples(spec, q)
+    var na: [int8; 536] = [0; 536]
+    var nb: [int8; 536] = [0; 536]
+    let naLen = wnaf5(aBe, &mut na)
+    let nbLen = wnaf5(bBe, &mut nb)
+    var len = naLen
+    if nbLen > len {
+        len = nbLen
+    }
+    var acc = ProjPoint { x: spec.pR, y: spec.pR, z: [0; N] }
+    var i = len
+    while i > 0 {
+        i -= 1
+        acc = jacDouble(spec, &acc)
+        if i < naLen && na[i] != 0 {
+            let d = na[i]
+            if d > 0 {
+                acc = jacAdd(spec, &acc, &tg[(d as uint) / 2])
+            } else {
+                acc = jacAdd(spec, &acc, &jacNegate(spec, &tg[((-d) as uint) / 2]))
+            }
+        }
+        if i < nbLen && nb[i] != 0 {
+            let d = nb[i]
+            if d > 0 {
+                acc = jacAdd(spec, &acc, &tq[(d as uint) / 2])
+            } else {
+                acc = jacAdd(spec, &acc, &jacNegate(spec, &tq[((-d) as uint) / 2]))
+            }
+        }
+    }
+    acc
+}
+
 /// Decodes and strictly validates an uncompressed SEC 1 point `0x04 || X || Y`.
 func ptFromUncompressed<const N: uint>(spec: &CurveSpec<N>, bytes: &[uint8]) -> Option<ProjPoint<N>> {
     if bytes.len() != 1 + 2 * spec.fieldSize || bytes[0] != 0x04 {
@@ -716,17 +1435,36 @@ func specVerify<const N: uint>(
     let u1Be = limbsToBeBytes(&u1Raw, spec.fieldSize)
     let u2Be = limbsToBeBytes(&u2Raw, spec.fieldSize)
 
-    let g = ptGenerator(spec)
-    let p1 = ptScalarMult(spec, &g, u1Be.asSlice())
-    let p2 = ptScalarMult(spec, &qPt, u2Be.asSlice())
-    let sum = ptAdd(spec, &p1, &p2)
-    match ptToAffine(spec, &sum) {
-        Some((rx, _)) => {
-            let v = subIfGe(&rx, 0, &spec.n)
-            limbsEq(&v, &rRaw) == 1
-        }
-        None => false
+    let sum = jacDoubleScalarMultVartime(spec, u1Be.asSlice(), &qPt, u2Be.asSlice())
+    if isZeroVt(&sum.z) {
+        return false
     }
+    // x(sum) mod n == r, checked without an inversion: x = X/Z², so test
+    // r·Z² == X for r and, when it is still below p, r + n.
+    let zz = montMul(&sum.z, &sum.z, &spec.p, spec.pInv)
+    var candidate = rRaw
+    var tries: uint = 0
+    while tries < 2 {
+        tries += 1
+        let cM = montMul(&candidate, &spec.pR2, &spec.p, spec.pInv)
+        if eqVt(&montMul(&cM, &zz, &spec.p, spec.pInv), &sum.x) {
+            return true
+        }
+        var next: [uint64; N] = [0; N]
+        var carry: uint64 = 0
+        var k: uint = 0
+        while k < N {
+            let t = (candidate[k] as uint128) + (spec.n[k] as uint128) + (carry as uint128)
+            next[k] = t as uint64
+            carry = (t >> 64) as uint64
+            k += 1
+        }
+        if carry != 0 || limbsLt(&next, &spec.p) == 0 {
+            return false
+        }
+        candidate = next
+    }
+    false
 }
 
 // ============================================================================

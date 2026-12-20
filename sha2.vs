@@ -105,6 +105,180 @@ func compress256(state: &mut [uint32; 8], block: &[uint8]) {
     state[7] = state[7].wrappingAdd(h)
 }
 
+// Hardware SHA-256 (the Armv8 SHA2 instructions), on Apple silicon where
+// every core has them.
+
+@cfg(all(target_arch = "aarch64", target_os = "macos"))
+func sha256HwAvailable() -> bool { true }
+
+@cfg(not(all(target_arch = "aarch64", target_os = "macos")))
+func sha256HwAvailable() -> bool { false }
+
+static K256_TABLE: [uint32; 64] = K256
+
+/// Runs the compression function over `blocks` 64-byte blocks at `data`.
+@cfg(target_arch = "aarch64")
+func compress256Hw(state: *mut uint32, data: *const uint8, blocks: uint) {
+    let k = &K256_TABLE as *const [uint32; 64] as *const uint32
+    unsafe {
+        asm(
+            "ldr q0, [x0]",
+            "ldr q1, [x0, #16]",
+            "ldr q16, [x3, #0]",
+            "ldr q17, [x3, #16]",
+            "ldr q18, [x3, #32]",
+            "ldr q19, [x3, #48]",
+            "ldr q20, [x3, #64]",
+            "ldr q21, [x3, #80]",
+            "ldr q22, [x3, #96]",
+            "ldr q23, [x3, #112]",
+            "ldr q24, [x3, #128]",
+            "ldr q25, [x3, #144]",
+            "ldr q26, [x3, #160]",
+            "ldr q27, [x3, #176]",
+            "ldr q28, [x3, #192]",
+            "ldr q29, [x3, #208]",
+            "ldr q30, [x3, #224]",
+            "ldr q31, [x3, #240]",
+            "1:",
+            "ldr q4, [x1], #16",
+            "ldr q5, [x1], #16",
+            "ldr q6, [x1], #16",
+            "ldr q7, [x1], #16",
+            "rev32 v4.16b, v4.16b",
+            "rev32 v5.16b, v5.16b",
+            "rev32 v6.16b, v6.16b",
+            "rev32 v7.16b, v7.16b",
+            "orr v2.16b, v0.16b, v0.16b",
+            "orr v3.16b, v1.16b, v1.16b",
+            "add v8.4s, v4.4s, v16.4s",
+            "sha256su0 v4.4s, v5.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v4.4s, v6.4s, v7.4s",
+            "add v8.4s, v5.4s, v17.4s",
+            "sha256su0 v5.4s, v6.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v5.4s, v7.4s, v4.4s",
+            "add v8.4s, v6.4s, v18.4s",
+            "sha256su0 v6.4s, v7.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v6.4s, v4.4s, v5.4s",
+            "add v8.4s, v7.4s, v19.4s",
+            "sha256su0 v7.4s, v4.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v7.4s, v5.4s, v6.4s",
+            "add v8.4s, v4.4s, v20.4s",
+            "sha256su0 v4.4s, v5.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v4.4s, v6.4s, v7.4s",
+            "add v8.4s, v5.4s, v21.4s",
+            "sha256su0 v5.4s, v6.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v5.4s, v7.4s, v4.4s",
+            "add v8.4s, v6.4s, v22.4s",
+            "sha256su0 v6.4s, v7.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v6.4s, v4.4s, v5.4s",
+            "add v8.4s, v7.4s, v23.4s",
+            "sha256su0 v7.4s, v4.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v7.4s, v5.4s, v6.4s",
+            "add v8.4s, v4.4s, v24.4s",
+            "sha256su0 v4.4s, v5.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v4.4s, v6.4s, v7.4s",
+            "add v8.4s, v5.4s, v25.4s",
+            "sha256su0 v5.4s, v6.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v5.4s, v7.4s, v4.4s",
+            "add v8.4s, v6.4s, v26.4s",
+            "sha256su0 v6.4s, v7.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v6.4s, v4.4s, v5.4s",
+            "add v8.4s, v7.4s, v27.4s",
+            "sha256su0 v7.4s, v4.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "sha256su1 v7.4s, v5.4s, v6.4s",
+            "add v8.4s, v4.4s, v28.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "add v8.4s, v5.4s, v29.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "add v8.4s, v6.4s, v30.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "add v8.4s, v7.4s, v31.4s",
+            "orr v9.16b, v0.16b, v0.16b",
+            "sha256h q0, q1, v8.4s",
+            "sha256h2 q1, q9, v8.4s",
+            "add v0.4s, v0.4s, v2.4s",
+            "add v1.4s, v1.4s, v3.4s",
+            "subs x2, x2, #1",
+            "b.ne 1b",
+            "str q0, [x0]",
+            "str q1, [x0, #16]",
+            in("x0") state, inout("x1") data => _, inout("x2") blocks => _, in("x3") k,
+            out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _, out("v8") _, out("v9") _,
+            out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _, out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
+            options(raw)
+        )
+    }
+}
+
+@cfg(not(target_arch = "aarch64"))
+func compress256Hw(state: *mut uint32, data: *const uint8, blocks: uint) {
+    unreachable()
+}
+
+/// `compress256` over every whole block of `data` (its length a multiple of 64).
+func compress256Blocks(state: &mut [uint32; 8], data: &[uint8]) {
+    if data.len() < 64 {
+        return
+    }
+    if sha256HwAvailable() {
+        compress256Hw(state.asMutPtr(), data.asPtr(), data.len() / 64)
+        return
+    }
+    compress256BlocksSoft(state, data)
+}
+
+/// The portable `compress256Blocks`.
+internal func compress256BlocksSoft(state: &mut [uint32; 8], data: &[uint8]) {
+    var i: uint = 0
+    while i + 64 <= data.len() {
+        compress256(state, &data[i..i + 64])
+        i += 64
+    }
+}
+
 func compress512(state: &mut [uint64; 8], block: &[uint8]) {
     var w: [uint64; 80] = [0; 80]
     var t: uint = 0
@@ -199,12 +373,13 @@ implement Sha256 {
             if self.buffered < 64 {
                 return
             }
-            compress256(&mut self.state, &self.buffer)
+            compress256Blocks(&mut self.state, &self.buffer)
             self.buffered = 0
         }
-        while i + 64 <= data.len() {
-            compress256(&mut self.state, &data[i..i + 64])
-            i += 64
+        let whole = (data.len() - i) / 64 * 64
+        if whole > 0 {
+            compress256Blocks(&mut self.state, &data[i..i + whole])
+            i += whole
         }
         while i < data.len() {
             self.buffer[self.buffered] = data[i]

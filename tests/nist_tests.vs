@@ -147,3 +147,32 @@ func ecdsaHedgedSignDerRoundTripAndTraits() {
     let derSig521 = signer521.sign(b"tls521").unwrap()
     Verifier.verify(&p521, b"tls521", derSig521.asSlice()).unwrap()
 }
+
+@test
+func ecdsaVerifyManyKeysAndTamperedInputs() {
+    var round: uint = 0
+    while round < 12 {
+        let msg = format("message number {round}")
+        let k256 = ecdsa.PrivateKey<P256>.generate()
+        let s256 = k256.sign(msg.asBytes())
+        k256.publicKey().verify(msg.asBytes(), &s256).unwrap()
+        assertEq(k256.publicKey().verify(b"other", &s256).unwrapErr().kind(), ErrorKind.VerificationFailed)
+        var bad = s256.toFixed()
+        bad[5] ^= 1
+        let badSig = ecdsa.Signature<P256>.fromFixed(bad.asSlice()).unwrap()
+        assert(k256.publicKey().verify(msg.asBytes(), &badSig).isErr())
+        let other = ecdsa.PrivateKey<P256>.generate().publicKey()
+        assert(other.verify(msg.asBytes(), &s256).isErr())
+
+        let k384 = ecdsa.PrivateKey<P384>.generate()
+        let s384 = k384.sign(msg.asBytes())
+        k384.publicKey().verify(msg.asBytes(), &s384).unwrap()
+        assert(k384.publicKey().verify(b"other", &s384).isErr())
+
+        let k521 = ecdsa.PrivateKey<P521>.generate()
+        let s521 = k521.sign(msg.asBytes())
+        k521.publicKey().verify(msg.asBytes(), &s521).unwrap()
+        assert(k521.publicKey().verify(b"other", &s521).isErr())
+        round += 1
+    }
+}

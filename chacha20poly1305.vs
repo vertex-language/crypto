@@ -73,6 +73,15 @@ implement ChaCha20Poly1305 {
         buffer.extendFromSlice(&tag)
     }
 
+    /// Encrypts `buffer` in place and returns the tag, for callers that
+    /// place it themselves (such as a TLS record being built in its output
+    /// buffer).
+    public func sealInPlaceDetached(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &mut [uint8]) -> [uint8; 16] {
+        let cipher = ChaCha20.new(&self.key, nonce)
+        cipher.applyKeystream(1, buffer)
+        self.tag(&cipher, associatedData, buffer)
+    }
+
     /// Checks and decrypts `buffer` (ciphertext then tag) in place and
     /// returns the plaintext part. On failure the buffer is zeroed.
     public func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {

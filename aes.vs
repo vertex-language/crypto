@@ -269,6 +269,54 @@ func subWord(x: uint32) -> uint32 {
 
 const ROUND_CONSTANTS_AES: [uint32; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36]
 
+/// FIPS 197 key expansion of a 16- or 32-byte key: `4 * (rounds + 1)`
+/// little-endian words (the caller checks the length and zeroizes).
+internal func expandKeyWords(key: &[uint8]) -> [uint32; 60] {
+    let nk = key.len() / 4
+    let rounds = nk + 6
+    let words = 4 * (rounds + 1)
+    var w: [uint32; 60] = [0; 60]
+    var i: uint = 0
+    while i < nk {
+        w[i] = loadLe32(key, 4 * i)
+        i += 1
+    }
+    var j: uint = 0
+    var k: uint = 0
+    var temp = w[nk - 1]
+    while i < words {
+        if j == 0 {
+            temp = subWord(temp.rotateRight(8)) ^ ROUND_CONSTANTS_AES[k]
+        } else if nk > 6 && j == 4 {
+            temp = subWord(temp)
+        }
+        temp ^= w[i - nk]
+        w[i] = temp
+        j += 1
+        if j == nk {
+            j = 0
+            k += 1
+        }
+        i += 1
+    }
+    w
+}
+
+/// The round keys of a 16- or 32-byte key as bytes, in the order AES applies
+/// them (176 or 240 bytes used): the layout hardware AES instructions take.
+internal func roundKeyBytes(key: &[uint8]) -> [uint8; 240] {
+    var w = expandKeyWords(key)
+    var out: [uint8; 240] = [0; 240]
+    let words = 4 * (key.len() / 4 + 7)
+    var i: uint = 0
+    while i < words {
+        storeLe32(&mut out, 4 * i, w[i])
+        i += 1
+    }
+    zeroizeWords(&mut w)
+    out
+}
+
 /// An expanded AES-128 or AES-256 key, in bit-plane form: eight words per
 /// round key.
 internal struct AesCore {
@@ -279,33 +327,8 @@ internal struct AesCore {
 implement AesCore {
     /// Expands a 16- or 32-byte key (the caller checks the length).
     internal func new(key: &[uint8]) -> AesCore {
-        let nk = key.len() / 4
-        let rounds = nk + 6
-        let words = 4 * (rounds + 1)
-        var w: [uint32; 60] = [0; 60]
-        var i: uint = 0
-        while i < nk {
-            w[i] = loadLe32(key, 4 * i)
-            i += 1
-        }
-        var j: uint = 0
-        var k: uint = 0
-        var temp = w[nk - 1]
-        while i < words {
-            if j == 0 {
-                temp = subWord(temp.rotateRight(8)) ^ ROUND_CONSTANTS_AES[k]
-            } else if nk > 6 && j == 4 {
-                temp = subWord(temp)
-            }
-            temp ^= w[i - nk]
-            w[i] = temp
-            j += 1
-            if j == nk {
-                j = 0
-                k += 1
-            }
-            i += 1
-        }
+        let rounds = key.len() / 4 + 6
+        var w = expandKeyWords(key)
         // Each round key, copied into all four block slots and transposed.
         var roundKeys: [uint64; 120] = [0; 120]
         var round: uint = 0

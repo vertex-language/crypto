@@ -13,6 +13,8 @@ import { Debug, Formatter, Error as FmtError } from "fmt"
 struct AesGcmCore {
     aes: AesCore
     hashKey: [uint8; 16]
+    /// The AES/PMULL instruction path, where the CPU has it.
+    hw: Option<HwAesGcm>
 }
 
 implement AesGcmCore {
@@ -20,7 +22,7 @@ implement AesGcmCore {
         let aes = AesCore.new(key)
         var hashKey: [uint8; 16] = [0; 16]
         aes.encryptBlock(&mut hashKey)
-        AesGcmCore { aes, hashKey }
+        AesGcmCore { aes, hashKey, hw: HwAesGcm.new(key) }
     }
 
     /// XORs `data` with AES-CTR starting at 32-bit big-endian counter `2`
@@ -29,6 +31,10 @@ implement AesGcmCore {
         // NIST SP 800-38D: at most 2^32 - 2 blocks (~64 GiB) per (key, nonce).
         assert((data.len() as uint64) <= (((1 as uint64) << 36) - 32),
             "AES-GCM: message too long for one nonce")
+        if let Some(hw) = &self.hw {
+            hw.ctr(nonce, data)
+            return
+        }
         var counter: uint32 = 2
         var pos: uint = 0
         var blocks: [uint8; 64] = [0; 64]
@@ -75,6 +81,9 @@ implement AesGcmCore {
     /// Computes the 16-byte GCM authentication tag over `associatedData` and
     /// `ciphertext`.
     func tag(&self, nonce: &[uint8; 12], associatedData: &[uint8], ciphertext: &[uint8]) -> [uint8; 16] {
+        if let Some(hw) = &self.hw {
+            return hw.tag(nonce, associatedData, ciphertext)
+        }
         var gh = Ghash.new(&self.hashKey)
         gh.update(associatedData)
         gh.padToBlock()
@@ -127,6 +136,11 @@ implement AesGcmCore {
         self.ctr(nonce, buffer.asMutSlice())
         let t = self.tag(nonce, associatedData, buffer.asSlice())
         buffer.extendFromSlice(&t)
+    }
+
+    func sealInPlaceDetached(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &mut [uint8]) -> [uint8; 16] {
+        self.ctr(nonce, buffer)
+        self.tag(nonce, associatedData, buffer)
     }
 
     func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {
@@ -190,6 +204,12 @@ implement Aes128Gcm {
 
     public func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {
         self.core.openInPlace(nonce, associatedData, buffer)?
+    }
+
+    /// Encrypts `buffer` in place and returns the 16-byte tag, for callers
+    /// that place it themselves.
+    public func sealInPlaceDetached(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &mut [uint8]) -> [uint8; 16] {
+        self.core.sealInPlaceDetached(nonce, associatedData, buffer)
     }
 }
 
@@ -262,6 +282,12 @@ implement Aes256Gcm {
 
     public func openInPlace<a>(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &a mut [uint8]) raises Error -> &a mut [uint8] {
         self.core.openInPlace(nonce, associatedData, buffer)?
+    }
+
+    /// Encrypts `buffer` in place and returns the 16-byte tag, for callers
+    /// that place it themselves.
+    public func sealInPlaceDetached(&self, nonce: &[uint8; 12], associatedData: &[uint8], buffer: &mut [uint8]) -> [uint8; 16] {
+        self.core.sealInPlaceDetached(nonce, associatedData, buffer)
     }
 }
 

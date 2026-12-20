@@ -35,7 +35,8 @@ func bigMask(bit: uint64) -> uint64 {
 
 func bigSubIfGe(r: &mut [uint64], carry: uint64, m: &[uint64]) {
     let n = m.len()
-    var d: Vec<uint64> = vec[0; n]
+    var scratch: Vec<uint64> = vec[0; n]
+    let d = scratch.asMutSlice()
     var borrow: uint64 = 0
     var i: uint = 0
     while i < n {
@@ -53,7 +54,37 @@ func bigSubIfGe(r: &mut [uint64], carry: uint64, m: &[uint64]) {
         r[i] = (r[i] & keepR) | (d[i] & useD)
         i += 1
     }
-    zeroizeWords(d.asMutSlice())
+    zeroizeWords(d)
+}
+
+/// `r = 2r mod m` for `r < m`, in constant time; `d` is scratch of the
+/// same length.
+func bigDoubleModInPlace(r: &mut [uint64], d: &mut [uint64], m: &[uint64]) {
+    let n = m.len()
+    var carry: uint64 = 0
+    var i: uint = 0
+    while i < n {
+        let v = r[i]
+        r[i] = (v << 1) | carry
+        carry = v >> 63
+        i += 1
+    }
+    var borrow: uint64 = 0
+    i = 0
+    while i < n {
+        let diff = (r[i] as uint128).wrappingSub(m[i] as uint128).wrappingSub(borrow as uint128)
+        d[i] = diff as uint64
+        borrow = ((diff >> 127) & 1) as uint64
+        i += 1
+    }
+    let top = (carry as uint128).wrappingSub(borrow as uint128)
+    let keepR = bigMask(((top >> 127) & 1) as uint64)
+    let useD = !keepR
+    i = 0
+    while i < n {
+        r[i] = (r[i] & keepR) | (d[i] & useD)
+        i += 1
+    }
 }
 
 func bigAddMod(a: &[uint64], b: &[uint64], m: &[uint64]) -> Vec<uint64> {
@@ -99,7 +130,8 @@ func bigMontMul(a: &[uint64], b: &[uint64], m: &Modulus) -> Vec<uint64> {
     let n = m.limbs.len()
     let ml = m.limbs.asSlice()
     let m0Inv = m.m0Inv
-    var t: Vec<uint64> = vec[0; n]
+    var out: Vec<uint64> = vec[0; n]
+    let t = out.asMutSlice()
     var tHi: uint64 = 0
 
     var i: uint = 0
@@ -132,8 +164,8 @@ func bigMontMul(a: &[uint64], b: &[uint64], m: &Modulus) -> Vec<uint64> {
         tHi = tHi2 + ((pEnd >> 64) as uint64)
         i += 1
     }
-    bigSubIfGe(t.asMutSlice(), tHi, ml)
-    t
+    bigSubIfGe(t, tHi, ml)
+    out
 }
 
 /// Computes `-x^(-1) mod 2^64` for odd `x` via Newton–Raphson iteration.
@@ -228,24 +260,41 @@ implement Modulus {
         let byteLen = (bitLen + 7) / 8
         let m0Inv = negModInv64(limbs[0])
 
-        // Compute R = 2^(64*nLimbs) mod m by starting at 1 and doubling 64*nLimbs times,
-        // then R^2 = R * 2^(64*nLimbs) mod m by doubling 64*nLimbs more times.
-        var r: Vec<uint64> = vec[0; nLimbs]
-        r[0] = 1
+        // R = 2^(64*nLimbs) mod m: start at 2^(bitLen-1), already below m,
+        // and double the rest of the way (once for a full-width modulus).
         let totalBits = nLimbs * 64
-        var k: uint = 0
+        var r: Vec<uint64> = vec[0; nLimbs]
+        r[(bitLen - 1) / 64] = (1 as uint64) << (((bitLen - 1) % 64) as uint64)
+        var scratch: Vec<uint64> = vec[0; nLimbs]
+        var k: uint = bitLen - 1
         while k < totalBits {
-            r = bigAddMod(r.asSlice(), r.asSlice(), limbs.asSlice())
+            bigDoubleModInPlace(r.asMutSlice(), scratch.asMutSlice(), limbs.asSlice())
             k += 1
         }
-        var rr = r.clone()
+        // R^2 mod m: write 64*nLimbs = odd * 2^j. Doubling R `odd` times
+        // gives 2^odd in Montgomery form; squaring that j times gives
+        // 2^(odd * 2^j) = R in Montgomery form, which is R^2 mod m.
+        var odd = nLimbs
+        var squarings: uint = 6
+        while odd % 2 == 0 {
+            odd /= 2
+            squarings += 1
+        }
+        var t = r.clone()
         k = 0
-        while k < totalBits {
-            rr = bigAddMod(rr.asSlice(), rr.asSlice(), limbs.asSlice())
+        while k < odd {
+            bigDoubleModInPlace(t.asMutSlice(), scratch.asMutSlice(), limbs.asSlice())
             k += 1
         }
-
-        Modulus { limbs, m0Inv, r, rr, bitLen, byteLen }
+        zeroizeWords(scratch.asMutSlice())
+        var m = Modulus { limbs, m0Inv, r, rr: t, bitLen, byteLen }
+        k = 0
+        while k < squarings {
+            let sq = bigMontMul(m.rr.asSlice(), m.rr.asSlice(), &m)
+            m.rr = sq
+            k += 1
+        }
+        m
     }
 
     internal func toBeBytes(&self) -> Vec<uint8> {

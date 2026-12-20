@@ -149,3 +149,160 @@ func aesFourBlocksAtOnce() {
         slot += 1
     }
 }
+
+/// A software-only AES-GCM core, for checking the hardware path against.
+func softwareGcm(key: &[uint8]) -> AesGcmCore {
+    let aes = AesCore.new(key)
+    var hashKey: [uint8; 16] = [0; 16]
+    aes.encryptBlock(&mut hashKey)
+    AesGcmCore { aes, hashKey, hw: None }
+}
+
+@test
+func aesGcmHardwareMatchesSoftware() {
+    // On CPUs with AES/PMULL, `AesGcmCore.new` takes the instruction path;
+    // it must agree with the bitsliced path for every length and both key
+    // sizes, including partial blocks and counter carries.
+    var keyLen: uint = 16
+    while keyLen <= 32 {
+        var key: Vec<uint8> = vec[0; keyLen]
+        var i: uint = 0
+        while i < keyLen {
+            key[i] = (i * 37 + 11) as uint8
+            i += 1
+        }
+        let hw = AesGcmCore.new(key.asSlice())
+        let sw = softwareGcm(key.asSlice())
+        assertEq(hw.hw.isSome(), hardwareAesAvailable())
+        var nonce: [uint8; 12] = [0; 12]
+        var len: uint = 0
+        while len <= 300 {
+            nonce[0] = len as uint8
+            nonce[11] = keyLen as uint8
+            var data: Vec<uint8> = vec[0; len]
+            var j: uint = 0
+            while j < len {
+                data[j] = (j * 7 + len) as uint8
+                j += 1
+            }
+            let aad = &data[0..len % 41]
+            let a = hw.seal(&nonce, data.asSlice(), aad)
+            let b = sw.seal(&nonce, data.asSlice(), aad)
+            assertEq(a, b)
+            assertEq(hw.open(&nonce, a.asSlice(), aad).unwrap(), data)
+            len += if len < 70 { 1 } else { 23 }
+        }
+        keyLen += 16
+    }
+    // A long message: thousands of counter increments in one call.
+    let big: Vec<uint8> = vec[0x5a; 70000]
+    let hw = AesGcmCore.new(&[7 as uint8; 16])
+    let sw = softwareGcm(&[7 as uint8; 16])
+    let n: [uint8; 12] = [9; 12]
+    assertEq(hw.seal(&n, big.asSlice(), b"aad"), sw.seal(&n, big.asSlice(), b"aad"))
+}
+
+@test
+func sha256AndKeccakHardwareMatchSoftware() {
+    var seed: uint64 = 0x9e3779b97f4a7c15
+    var data: Vec<uint8> = Vec.new()
+    var i: uint = 0
+    while i < 64 * 40 {
+        seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+        data.push((seed >> 33) as uint8)
+        i += 1
+    }
+    var blocks: uint = 0
+    while blocks <= 40 {
+        var a: [uint32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+        var b = a
+        compress256Blocks(&mut a, &data[0..64 * blocks])
+        compress256BlocksSoft(&mut b, &data[0..64 * blocks])
+        assertEq(a, b)
+        blocks += 1
+    }
+    var round: uint = 0
+    while round < 50 {
+        var lanes: [uint64; 25] = [0; 25]
+        var j: uint = 0
+        while j < 25 {
+            seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+            lanes[j] = seed
+            j += 1
+        }
+        var soft = lanes
+        keccakF1600(&mut lanes)
+        keccakF1600Soft(&mut soft)
+        assertEq(lanes, soft)
+        round += 1
+    }
+}
+
+@test
+func p256MontMulMatchesGeneric() {
+    let spec = p256Spec()
+    var seed: uint64 = 0x243f6a8885a308d3
+    var round: uint = 0
+    while round < 2000 {
+        var a: [uint64; 4] = [0; 4]
+        var b: [uint64; 4] = [0; 4]
+        var j: uint = 0
+        while j < 4 {
+            seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+            a[j] = seed
+            seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+            b[j] = seed
+            j += 1
+        }
+        // Edge values: p - 1 and small numbers.
+        if round == 0 {
+            a = spec.p
+            a[0] -= 1
+            b = a
+        }
+        if round == 1 {
+            a = [1, 0, 0, 0]
+        }
+        a = subIfGe(&a, 0, &spec.p)
+        b = subIfGe(&b, 0, &spec.p)
+        let fast = montMul(&a, &b, &spec.p, spec.pInv)
+        let slow = montMulGeneric(&a, &b, &spec.p, spec.pInv)
+        assertEq(fast, slow)
+        let fastN = montMul(&a, &b, &spec.n, spec.nInv)
+        let slowN = montMulGeneric(&a, &b, &spec.n, spec.nInv)
+        assertEq(fastN, slowN)
+        round += 1
+    }
+}
+
+@test
+func x25519AssemblyMatchesPortable() {
+    var seed: uint64 = 0x3243f6a8885a308d
+    var round: uint = 0
+    while round < 300 {
+        var k: [uint8; 32] = [0; 32]
+        var u: [uint8; 32] = [0; 32]
+        var j: uint = 0
+        while j < 32 {
+            seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+            k[j] = (seed >> 33) as uint8
+            seed = seed.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407)
+            u[j] = (seed >> 33) as uint8
+            j += 1
+        }
+        // Edge u-coordinates: 0, 1, p - 1, p, p + 1, 2^255 - 1 (non-canonical),
+        // and the top bit set.
+        if round < 7 {
+            u = [0; 32]
+            if round == 1 { u[0] = 1 }
+            if round >= 2 && round <= 5 {
+                u = [0xff; 32]
+                u[31] = 0x7f
+                u[0] = [0xec, 0xed, 0xee, 0xff][round - 2]
+            }
+            if round == 6 { u[31] = 0x80 }
+        }
+        assertEq(x25519ScalarMult(&k, &u), x25519ScalarMultSoft(&k, &u))
+        round += 1
+    }
+}
